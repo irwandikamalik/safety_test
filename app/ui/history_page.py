@@ -1,8 +1,6 @@
 
 import json
 
-from datetime import date
-
 from PySide6.QtCore import Qt, QDate
 from PySide6.QtWidgets import (
     QWidget,
@@ -117,6 +115,21 @@ class HistoryPage(QWidget):
             1, 2
         )
 
+        # Status
+
+        filter_layout.addWidget(
+            QLabel("Status"),
+            0, 3
+        )
+
+        self.status_combo = QComboBox()
+        self.status_combo.addItem("All Status", "")
+
+        filter_layout.addWidget(
+            self.status_combo,
+            1, 3
+        )
+
         # Date filter
 
         self.date_filter_checkbox = QCheckBox(
@@ -174,6 +187,7 @@ class HistoryPage(QWidget):
         button_layout.addWidget(self.detail_button)
 
         root.addLayout(button_layout)
+        root.addLayout(self.summary_box())
 
         # RESULT INFORMATION
 
@@ -268,6 +282,106 @@ class HistoryPage(QWidget):
             self.date_filter_checkbox.isChecked()
         )
 
+    def summary_box(self):
+        self.summary_layout = QHBoxLayout()
+        
+        self.total_label = QLabel("TOTAL: 0")
+        self.pass_label = QLabel("PASS: 0")
+        self.fail_label = QLabel("FAIL: 0")
+        self.aborted_label = QLabel("ABORTED: 0")
+        self.error_label = QLabel("ERROR: 0")
+        self.pass_rate_label = QLabel("PASS RATE: 0.00%")
+
+        self.summary_layout.addWidget(
+            self.total_label
+        )
+
+        self.summary_layout.addWidget(
+            self.pass_label
+        )
+
+        self.summary_layout.addWidget(
+            self.fail_label
+        )
+
+        self.summary_layout.addWidget(
+            self.aborted_label
+        )
+
+        self.summary_layout.addWidget(
+            self.error_label
+        )
+
+        self.summary_layout.addWidget(
+            self.pass_rate_label
+        )
+
+        self.summary_layout.addStretch()
+
+        return self.summary_layout
+
+    def update_summary(self):
+
+        total = len(self.results)
+
+        pass_count = 0
+        fail_count = 0
+        aborted_count = 0
+        error_count = 0
+
+        for result in self.results:
+
+            judgment = str(
+                result.get("judgment", "")
+            ).strip().upper()
+
+            if judgment == "PASS":
+                pass_count += 1
+
+            elif judgment in ("FAIL", "NG"):
+                fail_count += 1
+
+            execution_status = str(
+                result.get("execution_status", "")
+            ).strip().upper()
+
+            if execution_status == "ABORTED":
+                aborted_count += 1
+            elif execution_status == "ERROR":
+                error_count += 1
+
+        evaluated = pass_count + fail_count + aborted_count + error_count
+
+        pass_rate = (
+            (pass_count / evaluated) * 100
+            if evaluated > 0
+            else 0.0
+        )
+
+        self.total_label.setText(
+            f"TOTAL: {total}"
+        )
+
+        self.pass_label.setText(
+            f"PASS: {pass_count}"
+        )
+
+        self.fail_label.setText(
+            f"FAIL: {fail_count}"
+        )
+
+        self.aborted_label.setText(
+            f"ABORTED: {aborted_count}"
+        )
+
+        self.error_label.setText(
+            f"ERROR: {error_count}"
+        )
+
+        self.pass_rate_label.setText(
+            f"PASS RATE: {pass_rate:.2f}%"
+        )
+
     # ==========================================
     # FILTER OPTIONS
     # ==========================================
@@ -278,6 +392,7 @@ class HistoryPage(QWidget):
         # Preserve current selections before rebuilding options.
         selected_model = self.model_combo.currentData()
         selected_judgment = self.judgment_combo.currentData()
+        selected_status = self.status_combo.currentData()
 
         options = self.database.get_filter_options()
 
@@ -308,6 +423,20 @@ class HistoryPage(QWidget):
             self.judgment_combo.setCurrentIndex(judgment_index)
 
         self.judgment_combo.blockSignals(False)
+
+        self.status_combo.blockSignals(True)
+        self.status_combo.clear()
+        self.status_combo.addItem("All Status", "")
+
+        for status in options["execution_statuses"]:
+            self.status_combo.addItem(status, status)
+
+        status_index = self.status_combo.findData(selected_status)
+
+        if status_index >= 0:
+            self.status_combo.setCurrentIndex(status_index)
+
+        self.status_combo.blockSignals(False)
 
     # ==========================================
     # DATE FILTER STATE
@@ -349,6 +478,7 @@ class HistoryPage(QWidget):
 
         model_id = self.model_combo.currentData()
         judgment = self.judgment_combo.currentData()
+        execution_status = self.status_combo.currentData()
 
         serial_number = (
             self.serial_input.text().strip()
@@ -361,6 +491,7 @@ class HistoryPage(QWidget):
                 end_date=end_date,
                 model_id=model_id,
                 judgment=judgment,
+                execution_status=execution_status,
                 serial_number=serial_number,
                 limit=500
             )
@@ -396,6 +527,7 @@ class HistoryPage(QWidget):
 
         self.model_combo.setCurrentIndex(0)
         self.judgment_combo.setCurrentIndex(0)
+        self.status_combo.setCurrentIndex(0)
 
         self.date_filter_checkbox.setChecked(False)
 
@@ -462,7 +594,7 @@ class HistoryPage(QWidget):
                 )
 
             # Execution status color
-            status_item = self.table.item(row, 4)
+            status_item = self.table.item(row, 7)
 
             if status_item:
 
@@ -477,7 +609,7 @@ class HistoryPage(QWidget):
                     status_item.setForeground(Qt.red)
 
             # Judgment color
-            judgment_item = self.table.item(row, 7)
+            judgment_item = self.table.item(row, 6)
 
             if judgment_item:
 
@@ -495,6 +627,8 @@ class HistoryPage(QWidget):
             f"{len(self.results)} records found "
             "(maximum 500)"
         )
+
+        self.update_summary()
 
     # ==========================================
     # SELECTED RESULT

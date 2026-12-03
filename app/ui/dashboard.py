@@ -270,6 +270,7 @@ class DashboardPage(QWidget):
         self.model_validation = None
         self.serial_mapping_result = None
         self.detected_serial_number = None
+        self.detected_field = None
 
         self.model_status_label.setStyleSheet("")
         self.model_status_label.setText(
@@ -292,6 +293,7 @@ class DashboardPage(QWidget):
         self.model_validation = None
         self.serial_mapping_result = None
         self.detected_serial_number = None
+        self.detected_field = None
 
         if hasattr(self, "start_button"):
             self.start_button.setEnabled(False)
@@ -362,7 +364,7 @@ class DashboardPage(QWidget):
                 mapping["serial_number"]
             )
             self.detected_field = (
-                mapping["field"]
+                mapping["matched_value"]
             )
             
 
@@ -658,8 +660,10 @@ class DashboardPage(QWidget):
                 description = self.detected_serial_number or "-"
 
             if step_type == ("input"):
-                description = self.detected_field or "-"
-
+                description = step_parameters.get(
+                    "field",
+                    "-"
+                )
             if step_type == "instrument_test":
 
                 if function in test_parameters:
@@ -1138,6 +1142,8 @@ class DashboardPage(QWidget):
 
     def workflow_aborted(self, message):
 
+        self.mark_current_step_ng()
+
         self.add_log("ABORT", message)
 
         self.start_button.setEnabled(True)
@@ -1220,3 +1226,27 @@ class DashboardPage(QWidget):
         )
 
         QTimer.singleShot(0, self.serial_input.setFocus)
+
+    def mark_current_step_ng(self, ):
+
+        if self.current_step_row is None:
+            return
+
+        row = self.current_step_row
+
+        self.set_table_item(
+            row,
+            6,
+            "NG"
+        )
+
+        QMessageBox.critical(
+            self,
+            "Workflow Aborted",
+            "Workflow aborted. Current step marked as NG."
+        )
+     
+        self.add_log(
+            "ABORT",
+            "Abort requested. Waiting for safe shutdown..."
+        )

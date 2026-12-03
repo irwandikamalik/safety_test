@@ -149,6 +149,7 @@ class HistoryRepository:
     # FILTER OPTIONS
     # ==========================================
 
+
     def get_filter_options(self):
 
         table = self.table_name
@@ -157,6 +158,7 @@ class HistoryRepository:
 
             models = []
             judgments = []
+            execution_statuses = []
 
             if "model_id" in self.columns:
 
@@ -165,7 +167,7 @@ class HistoryRepository:
                     SELECT DISTINCT model_id
                     FROM "{table}"
                     WHERE model_id IS NOT NULL
-                      AND model_id != ''
+                    AND model_id != ''
                     ORDER BY model_id
                     """
                 ).fetchall()
@@ -182,7 +184,7 @@ class HistoryRepository:
                     SELECT DISTINCT judgment
                     FROM "{table}"
                     WHERE judgment IS NOT NULL
-                      AND judgment != ''
+                    AND judgment != ''
                     ORDER BY judgment
                     """
                 ).fetchall()
@@ -192,25 +194,52 @@ class HistoryRepository:
                     for row in rows
                 ]
 
+            if "execution_status" in self.columns:
+
+                rows = connection.execute(
+                    f"""
+                    SELECT DISTINCT execution_status
+                    FROM "{table}"
+                    WHERE execution_status IS NOT NULL
+                    AND execution_status != ''
+                    ORDER BY execution_status
+                    """
+                ).fetchall()
+
+                execution_statuses = [
+                    row["execution_status"]
+                    for row in rows
+                ]
+
             return {
                 "models": models,
-                "judgments": judgments
+                "judgments": judgments,
+                "execution_statuses": execution_statuses
             }
 
     # ==========================================
     # SEARCH RESULTS
     # ==========================================
-
+   
     def search_results(
         self,
         start_date=None,
         end_date=None,
         model_id=None,
         judgment=None,
+        execution_status=None,
         serial_number=None,
         application_mode=None,
         limit=500
     ):
+
+        if execution_status:
+
+            conditions.append(
+                "execution_status = ?"
+            )
+
+            parameters.append(execution_status)
 
         if (
             not isinstance(limit, int)
