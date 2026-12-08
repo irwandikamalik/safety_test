@@ -1,6 +1,7 @@
 
 from datetime import datetime
 import math
+import time
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QShortcut, QKeySequence, QColor
@@ -61,6 +62,8 @@ class DashboardPage(QWidget):
         self.model_service = ModelService()
         self.logger = LoggingService()
         self.current_step_row = None
+        self.ac_volt_timer_started_at = None
+        self.ac_volt_timer_duration_s = None
 
         self._reset_detection_state()
         self.build_ui()
@@ -175,6 +178,19 @@ class DashboardPage(QWidget):
             QTableWidget.NoSelection
         )
         sequence_layout.addWidget(self.sequence_table)
+
+        self.ac_volt_timer_label = QLabel()
+        self.ac_volt_timer_label.setStyleSheet(
+            "font-weight: bold;"
+        )
+        self.ac_volt_timer_label.setVisible(False)
+        sequence_layout.addWidget(self.ac_volt_timer_label)
+
+        self.ac_volt_timer = QTimer(self)
+        self.ac_volt_timer.setInterval(100)
+        self.ac_volt_timer.timeout.connect(
+            self.update_ac_volt_timer
+        )
 
 
 
@@ -718,6 +734,15 @@ class DashboardPage(QWidget):
             self.engine.ac_volt_sample_received.connect(
                 self.on_ac_volt_sample_received
             )
+            self.engine.ac_volt_status_changed.connect(
+                self.on_ac_volt_status_changed
+            )
+            self.engine.ac_volt_completed.connect(
+                self.finish_ac_volt_timer
+            )
+            self.engine.ac_volt_failed.connect(
+                self.finish_ac_volt_timer
+            )
             self.engine.measurement_sample.connect(
                 self.on_live_measurement_sample
             )
@@ -765,6 +790,66 @@ class DashboardPage(QWidget):
                 "Workflow Error",
                 str(error)
             )
+
+
+    def on_ac_volt_status_changed(self, message):
+
+        if message == "AC Volt Confirmation is running...":
+            parameters = (
+                self.model_configuration
+                .get("parameters", {})
+                .get("test_parameters", {})
+                .get("ac_volt_confirmation", {})
+            )
+
+            self.ac_volt_timer_duration_s = float(
+                parameters.get("evaluation_duration_s", 10)
+            )
+            self.ac_volt_timer_started_at = time.monotonic()
+            self.ac_volt_timer_label.setVisible(True)
+            self.update_ac_volt_timer()
+            self.ac_volt_timer.start()
+
+    def update_ac_volt_timer(self):
+
+        if (
+            self.ac_volt_timer_started_at is None
+            or self.ac_volt_timer_duration_s is None
+        ):
+            return
+
+        elapsed_s = min(
+            time.monotonic() - self.ac_volt_timer_started_at,
+            self.ac_volt_timer_duration_s
+        )
+
+        self.ac_volt_timer_label.setText(
+            "AC Volt Confirmation: "
+            f"{elapsed_s:.1f} / "
+            f"{self.ac_volt_timer_duration_s:.1f} s"
+        )
+
+        if elapsed_s >= self.ac_volt_timer_duration_s:
+            self.ac_volt_timer.stop()
+
+    def finish_ac_volt_timer(self, result=None):
+
+        if self.ac_volt_timer_started_at is None:
+            return
+
+        elapsed_s = time.monotonic() - self.ac_volt_timer_started_at
+
+        if isinstance(result, dict):
+            reported_elapsed_s = result.get("elapsed_s")
+            if isinstance(reported_elapsed_s, (int, float)):
+                elapsed_s = float(reported_elapsed_s)
+
+        self.ac_volt_timer.stop()
+        self.ac_volt_timer_started_at = None
+        self.ac_volt_timer_duration_s = None
+        self.ac_volt_timer_label.setText(
+            f"AC Volt Confirmation: {elapsed_s:.1f} s"
+        )
 
 
     def on_step_started(self, current, total, name):
