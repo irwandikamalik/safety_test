@@ -144,29 +144,27 @@ class WorkflowEngine(QObject):
 
         self.steps = self.sequence_configuration.get("steps", [])
 
-        self.index = 0
-        self.current_step = None
-        self.current_configuration = None
-
-        self.running = False
-        self.waiting = False
-
         self.measurement_workers = []
-
-        self.measurement_abort_requested = False
-        self.measurement_pending_error = None
-        self.measurement_finalization_started = False
-
         self.ac_volt_worker = None
-        self.ac_volt_abort_requested = False
-        self.ac_volt_pending_error = None
-
-        self.stop_after_interaction = False
-        self.result_saved = False
+        self._reset_runtime_state()
 
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.execute_next)
+
+    def _reset_runtime_state(self):
+        self.index = 0
+        self.current_step = None
+        self.current_configuration = None
+        self.running = False
+        self.waiting = False
+        self.measurement_abort_requested = False
+        self.measurement_pending_error = None
+        self.measurement_finalization_started = False
+        self.ac_volt_abort_requested = False
+        self.ac_volt_pending_error = None
+        self.stop_after_interaction = False
+        self.result_saved = False
 
     @property
     def is_running(self):
@@ -224,18 +222,8 @@ class WorkflowEngine(QObject):
         # RESET WORKFLOW STATE
         # ------------------------------------------
 
-        self.index = 0
+        self._reset_runtime_state()
         self.running = True
-        self.waiting = False
-
-        self.result_saved = False
-        self.stop_after_interaction = False
-        self.ac_volt_abort_requested = False
-        self.ac_volt_pending_error = None
-
-        self.measurement_abort_requested = False
-        self.measurement_pending_error = None
-        self.measurement_finalization_started = False
 
         self.log(
             "SYSTEM",
@@ -374,7 +362,11 @@ class WorkflowEngine(QObject):
         reason
     ):
 
-        if self.result_saved or self.measurement_finalization_started:
+        if self.result_saved or getattr(
+            self,
+            "measurement_finalization_started",
+            False
+        ):
             return
 
         self.measurement_finalization_started = True
@@ -664,7 +656,7 @@ class WorkflowEngine(QObject):
     # AC VOLT CONFIRMATION
     # ==========================================
 
-    def start_ac_volt_confirmation(self, parameters):
+    def start_ac_volt_confirmation(self, parameters, interactive=False):
 
         if not self.running or not self.waiting:
             return
@@ -726,7 +718,6 @@ class WorkflowEngine(QObject):
             test_parameters["upper"]
         )
 
-
         measurement_ids = parameters.get(
             "measurements",
             ["voltage", "current"]
@@ -741,7 +732,8 @@ class WorkflowEngine(QObject):
             sample_interval_s=sample_interval_s,
             voltage_min_V=voltage_min_V,
             voltage_max_V=voltage_max_V,
-            measurement_ids=measurement_ids
+            measurement_ids=measurement_ids,
+            interactive_confirmation=interactive,
         )
 
         self.ac_volt_worker = worker
@@ -904,7 +896,7 @@ class WorkflowEngine(QObject):
         )
 
 
-    @Slot(dict)
+    @Slot(str)
     def on_ac_volt_failed(self, message):
 
         self.ac_volt_pending_error = str(message)

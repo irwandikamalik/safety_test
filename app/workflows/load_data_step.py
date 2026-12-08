@@ -3,10 +3,10 @@ import csv
 import json
 import re
 import sqlite3
-import sys
 
 from pathlib import Path
 
+from app.utils.app_paths import AppPaths
 from app.workflows.base_step import (
     BaseStep,
     StepOutcome
@@ -32,49 +32,15 @@ class LoadDataStep(BaseStep):
 
     @staticmethod
     def get_application_directory():
-
-        if getattr(sys, "frozen", False):
-            return Path(sys.executable).resolve().parent
-
-        return Path(__file__).resolve().parents[2]
-
-    # ==========================================
-    # RESOLVE FILE PATH
-    # ==========================================
+        return AppPaths.application_root()
 
     def resolve_file_path(self, file_path):
-
-        if not isinstance(file_path, str) or not file_path.strip():
-            raise ValueError("Data file path is required.")
-
-        relative_path = Path(file_path)
-
-        if relative_path.is_absolute():
-            raise ValueError(
-                "Absolute file paths are not allowed."
-            )
-
-        base_directory = self.get_application_directory()
-
-        resolved_path = (
-            base_directory / relative_path
-        ).resolve()
-
-        try:
-            resolved_path.relative_to(
-                base_directory.resolve()
-            )
-
-        except ValueError:
-            raise ValueError(
-                "Data file path must stay inside the application directory."
-            )
-
+        resolved_path = AppPaths.resolve_app_path(
+            file_path,
+            label="Data file path",
+        )
         if not resolved_path.is_file():
-            raise FileNotFoundError(
-                f"Data file not found: {relative_path}"
-            )
-
+            raise FileNotFoundError(f"Data file not found: {file_path}")
         return resolved_path
 
     # ==========================================

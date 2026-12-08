@@ -75,19 +75,17 @@ class OperatorDialog(QDialog):
         operator_id = self.operator_input.text().strip()
 
         for operator in self.operator_config["operators"]:
-
             if operator_id == operator["id"]:
                 self.operator = {
                     "name": operator["name"],
                     "id": operator["id"],
-                    "rule": operator["rule"]
+                    "rule": operator["rule"],
                 }
+                self.error_label.clear()
                 self.accept()
-        else:
+                return
 
-            self.error_label.setText(
-                "ID Operator tidak ditemukan."
-            )
+        self.error_label.setText("ID Operator tidak ditemukan.")
 
 
 class InputDialog(QDialog):
@@ -230,7 +228,7 @@ class ApprovalDialog(QDialog):
 
         key = event.key()
 
-        if key == (key == Qt.Key.Key_Enter or key == Qt.Key.Key_Return):
+        if key in (Qt.Key.Key_Enter, Qt.Key.Key_Return):
             self.accept()
             return
 
@@ -330,12 +328,11 @@ class MeasurementDialog(QDialog):
 
         if function == "acw":
 
-            measured_current_A = result.get("current_A")
+            measured_current_mA = result.get("measured_current_mA")
+            if measured_current_mA is None and result.get("current_A") is not None:
+                measured_current_mA = float(result["current_A"]) * 1000
 
-            if measured_current_A is not None:
-
-                measured_current_mA = measured_current_A * 1000
-
+            if measured_current_mA is not None:
                 add_row(
                     "Measured Current:",
                     measured_current_mA,
@@ -435,246 +432,6 @@ class MeasurementDialog(QDialog):
         button.clicked.connect(self.accept)
 
         layout.addWidget(button)
-
-
-
-    # ==========================================
-    # CREATE MEASUREMENT ROW
-    # ==========================================
-
-    def create_measurement_row(self, measurement_id):
-
-        display_name, _ = self.measurement_display[
-            measurement_id
-        ]
-
-        row = QFrame()
-        row.setObjectName("ACMeasurementRow")
-
-        row.setStyleSheet("""
-            QFrame#ACMeasurementRow {
-                background-color: #263449;
-                border: 1px solid #3B4B60;
-                border-radius: 7px;
-            }
-        """)
-
-        row_layout = QHBoxLayout(row)
-
-        row_layout.setContentsMargins(
-            16, 10, 16, 10
-        )
-
-        row_layout.setSpacing(12)
-
-        name = QLabel(display_name)
-        name.setMinimumWidth(180)
-
-        name.setStyleSheet("""
-            font-size: 10pt;
-            font-weight: 500;
-            color: #CBD5E1;
-            border: none;
-            background: transparent;
-        """)
-
-        value = QLabel("--")
-
-        value.setMinimumWidth(180)
-
-        value.setAlignment(
-            Qt.AlignmentFlag.AlignRight |
-            Qt.AlignmentFlag.AlignVCenter
-        )
-
-        value.setStyleSheet("""
-            font-size: 12pt;
-            font-weight: bold;
-            color: #F8FAFC;
-            border: none;
-            background: transparent;
-        """)
-
-        row_layout.addWidget(name)
-        row_layout.addStretch()
-        row_layout.addWidget(value)
-
-        self.measurement_layout.addWidget(row)
-
-        self.value_labels[measurement_id] = value
-            
-    # ==========================================
-    # UPDATE LIVE MEASUREMENT
-    # ==========================================
-
-    def update_measurement(
-        self,
-        result,
-        sample_number,
-        elapsed_s,
-        simulation
-    ):
-
-        measurements = result.get(
-            "measurements",
-            {}
-        )
-
-        self.source_label.setText(
-            "SOURCE: SIMULATION"
-            if simulation
-            else "SOURCE: LIVE HARDWARE"
-        )
-
-        self.sample_label.setText(
-            f"Samples: {sample_number}"
-        )
-
-        self.time_label.setText(
-            f"Elapsed: {elapsed_s:.1f} s"
-        )
-
-        progress = min(
-            100,
-            int(
-                elapsed_s /
-                self.evaluation_duration_s * 100
-            )
-        )
-
-        self.progress_bar.setValue(progress)
-
-        for measurement_id, measurement in measurements.items():
-
-            # Skip measurement yang tidak ingin ditampilkan.
-            if measurement_id not in self.measurement_display:
-                continue
-
-            if measurement_id not in self.value_labels:
-                self.create_measurement_row(
-                    measurement_id
-                )
-
-            value = measurement.get("value")
-
-            if isinstance(value, (int, float)):
-                display_value = f"{value:,.3f}"
-            else:
-                display_value = str(value)
-
-            self.value_labels[measurement_id].setText(
-                display_value
-            )
-
-    # ==========================================
-    # MEASUREMENT COMPLETED
-    # ==========================================
-
-    def finish_measurement(self, result):
-
-        # Update final values BEFORE setting is_running False.
-        self.update_measurement(
-            result.get("measurements", {}),
-            result.get("sample_count", 0),
-            result.get("duration_s", 0),
-            result.get("simulation", False)
-        )
-
-        self.is_running = False
-
-        self.progress_bar.setValue(100)
-
-        self.status_label.setText(
-            "MEASUREMENT COMPLETED"
-        )
-
-        self.status_label.setStyleSheet("""
-            font-size: 10pt;
-            font-weight: bold;
-            color: #77D6A5;
-            padding: 5px 0px;
-        """)
-
-        self.time_label.setText(
-            f"Elapsed: {result.get('duration_s', 0):.2f} s"
-        )
-
-        self.sample_label.setText(
-            f"Total Samples: {result.get('sample_count', 0)}"
-        )
-
-        self.cancel_button.setText("Close (ESC)")
-
-        self.cancel_button.clicked.disconnect(
-            self.cancel_measurement
-        )
-
-        self.cancel_button.setObjectName("PrimaryButton")
-        self.cancel_button.clicked.connect(self.accept)
-
-        self.cancel_button.style().unpolish(
-            self.cancel_button
-        )
-        self.cancel_button.style().polish(
-            self.cancel_button
-        )
-
-    # ==========================================
-    # MEASUREMENT FAILED
-    # ==========================================
-
-    def show_error(self, message):
-
-        self.is_running = False
-
-        self.status_label.setText(
-            "MEASUREMENT FAILED"
-        )
-
-        self.status_label.setStyleSheet("""
-            font-size: 10pt;
-            font-weight: bold;
-            color: #FF8585;
-            padding: 5px 0px;
-        """)
-
-        self.time_label.setText(message)
-        self.time_label.setWordWrap(True)
-
-        self.cancel_button.setText("Close (ESC)")
-
-        self.cancel_button.clicked.disconnect(
-            self.cancel_measurement
-        )
-
-        self.cancel_button.setObjectName("PrimaryButton")
-        self.cancel_button.clicked.connect(self.accept)
-
-        self.cancel_button.style().unpolish(
-            self.cancel_button
-        )
-        self.cancel_button.style().polish(
-            self.cancel_button
-        )
-
-    # ==========================================
-    # CANCEL
-    # ==========================================
-
-    def cancel_measurement(self):
-
-        if self.is_running:
-            self.cancel_requested.emit()
-
-        self.reject()
-
-    def keyPressEvent(self, event):
-
-        if event.key() == Qt.Key.Key_Escape:
-            self.cancel_measurement()
-            return
-
-        super().keyPressEvent(event)
 
 
 class ACVoltConfirmationDialog(QDialog):

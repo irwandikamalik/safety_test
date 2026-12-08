@@ -39,33 +39,10 @@ class HistoryRepository:
             "data/safety_test.db"
         )
 
-        if (
-            not isinstance(database_path, str)
-            or not database_path.strip()
-        ):
-            raise ValueError("Invalid history database path.")
-
-        relative_path = Path(database_path)
-
-        if relative_path.is_absolute():
-            raise ValueError(
-                "Absolute storage paths are not allowed."
-            )
-
-        project_root = AppPaths.application_root()
-
-        self.database_path = (
-            project_root / relative_path
-        ).resolve()
-
-        try:
-            self.database_path.relative_to(
-                project_root.resolve()
-            )
-        except ValueError:
-            raise ValueError(
-                "Storage path cannot escape the application directory."
-            )
+        self.database_path = AppPaths.resolve_app_path(
+            database_path,
+            label="Storage path",
+        )
 
         self.table_name = self.configuration.get(
             "table",
@@ -233,14 +210,6 @@ class HistoryRepository:
         limit=500
     ):
 
-        if execution_status:
-
-            conditions.append(
-                "execution_status = ?"
-            )
-
-            parameters.append(execution_status)
-
         if (
             not isinstance(limit, int)
             or isinstance(limit, bool)
@@ -250,87 +219,87 @@ class HistoryRepository:
                 "Limit must be a positive integer."
             )
 
-        conditions = []
-        parameters = []
-
-        if start_date:
-            if "timestamp" not in self.columns:
-                raise ValueError(
-                    "Database does not contain timestamp column."
-                )
-
-            conditions.append(
-                "date(timestamp) >= date(?)"
-            )
-            parameters.append(start_date)
-
-        if end_date:
-            if "timestamp" not in self.columns:
-                raise ValueError(
-                    "Database does not contain timestamp column."
-                )
-
-            conditions.append(
-                "date(timestamp) <= date(?)"
-            )
-            parameters.append(end_date)
-
-        if model_id:
-            conditions.append("model_id = ?")
-            parameters.append(model_id)
-
-        if judgment:
-            conditions.append("judgment = ?")
-            parameters.append(judgment)
-
-        if serial_number:
-            conditions.append("serial_number LIKE ?")
-            parameters.append(f"%{serial_number}%")
-
-        if application_mode:
-            conditions.append("application_mode = ?")
-            parameters.append(application_mode)
-
         table = self.table_name
 
-        selected_columns = [
-            self.get_column_expression("id"),
-            self.get_column_expression("test_id"),
-            self.get_column_expression("timestamp"),
-            self.get_column_expression("model_id"),
-            self.get_column_expression("model_name"),
-            self.get_column_expression("sequence_id"),
-            self.get_column_expression("application_mode"),
-            self.get_column_expression("execution_status"),
-            self.get_column_expression("operator_id"),
-            self.get_column_expression("operator_name"),
-            self.get_column_expression("serial_number"),
-            self.get_column_expression("door_top"),
-            self.get_column_expression("door_bottom"),
-            self.get_column_expression("judgment"),
-        ]
-
-        query = f"""
-            SELECT
-                {", ".join(selected_columns)}
-            FROM "{table}"
-        """
-
-        if conditions:
-            query += " WHERE " + " AND ".join(conditions)
-
-        order_column = (
-            "id" if "id" in self.columns else "timestamp"
-        )
-
-        query += f"""
-            ORDER BY "{order_column}" DESC
-            LIMIT ?
-        """
-
-        parameters.append(limit)
-
         with self.managed_connection() as connection:
+
+            conditions = []
+            parameters = []
+
+            if execution_status:
+                conditions.append("execution_status = ?")
+                parameters.append(execution_status)
+
+            if start_date:
+                if "timestamp" not in self.columns:
+                    raise ValueError(
+                        "Database does not contain timestamp column."
+                    )
+
+                conditions.append("date(timestamp) >= date(?)")
+                parameters.append(start_date)
+
+            if end_date:
+                if "timestamp" not in self.columns:
+                    raise ValueError(
+                        "Database does not contain timestamp column."
+                    )
+
+                conditions.append("date(timestamp) <= date(?)")
+                parameters.append(end_date)
+
+            if model_id:
+                conditions.append("model_id = ?")
+                parameters.append(model_id)
+
+            if judgment:
+                conditions.append("judgment = ?")
+                parameters.append(judgment)
+
+            if serial_number:
+                conditions.append("serial_number LIKE ?")
+                parameters.append(f"%{serial_number}%")
+
+            if application_mode:
+                conditions.append("application_mode = ?")
+                parameters.append(application_mode)
+
+            selected_columns = [
+                self.get_column_expression("id"),
+                self.get_column_expression("test_id"),
+                self.get_column_expression("timestamp"),
+                self.get_column_expression("model_id"),
+                self.get_column_expression("model_name"),
+                self.get_column_expression("sequence_id"),
+                self.get_column_expression("application_mode"),
+                self.get_column_expression("execution_status"),
+                self.get_column_expression("operator_id"),
+                self.get_column_expression("operator_name"),
+                self.get_column_expression("serial_number"),
+                self.get_column_expression("door_top"),
+                self.get_column_expression("door_bottom"),
+                self.get_column_expression("judgment"),
+            ]
+
+            query = f"""
+                SELECT
+                    {", ".join(selected_columns)}
+                FROM "{table}"
+            """
+
+            if conditions:
+                query += " WHERE " + " AND ".join(conditions)
+
+            order_column = (
+                "id" if "id" in self.columns else "timestamp"
+            )
+
+            query += f"""
+                ORDER BY "{order_column}" DESC
+                LIMIT ?
+            """
+
+            parameters.append(limit)
 
             rows = connection.execute(
                 query,

@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.core.step_registry import StepRegistry
+from app.core.validators.schemas import matches_expected_type
 from app.core.workflow_validator import WorkflowValidator
 
 
@@ -839,13 +840,7 @@ class WorkflowSequenceEditor(QWidget):
 
             value = parameters[key]
 
-            expected_types = (
-                expected_type
-                if isinstance(expected_type, tuple)
-                else (expected_type,)
-            )
-
-            if not isinstance(value, expected_types):
+            if not matches_expected_type(value, expected_type):
 
                 errors.append(
                     f"Parameter '{key}' has invalid type."
@@ -868,13 +863,7 @@ class WorkflowSequenceEditor(QWidget):
 
             expected_type = optional[key]
 
-            expected_types = (
-                expected_type
-                if isinstance(expected_type, tuple)
-                else (expected_type,)
-            )
-
-            if not isinstance(value, expected_types):
+            if not matches_expected_type(value, expected_type):
 
                 errors.append(
                     f"Parameter '{key}' has invalid type."

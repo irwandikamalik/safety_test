@@ -1,5 +1,6 @@
 
 from app.instruments.driver_registry import DriverRegistry
+from app.services.logging_service import LoggingService
 
 
 class InstrumentManager:
@@ -16,6 +17,7 @@ class InstrumentManager:
         self.application_configuration = application_configuration
 
         self.registry = DriverRegistry()
+        self.logger = LoggingService()
         self.instruments = {}
 
         self.application_mode = (
@@ -68,11 +70,10 @@ class InstrumentManager:
                 "Instrument catalog must be an object."
             )
 
-        print("\n========== INSTRUMENT MANAGER DEBUG ==========")
-        print("MODEL INSTRUMENTS:", list(model_instruments.keys()))
-        print("CATALOG INSTRUMENTS:", list(catalog_instruments.keys()))
-        print("APPLICATION MODE:", self.application_mode)
-        print("==============================================\n")
+        self.logger.info(
+            f"Loading instruments in {self.application_mode} mode: "
+            f"{list(model_instruments.keys())}"
+        )
 
         for instrument_id, model_config in model_instruments.items():
 
@@ -127,9 +128,8 @@ class InstrumentManager:
 
             self.instruments[instrument_id] = instrument
 
-            print(
-                f"LOADED INSTRUMENT: {instrument_id} "
-                f"-> {type(instrument).__name__}"
+            self.logger.info(
+                f"Loaded instrument {instrument_id} -> {type(instrument).__name__}"
             )
 
     @staticmethod

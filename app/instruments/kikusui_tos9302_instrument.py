@@ -3,12 +3,12 @@ import csv
 import io
 import time
 
-import pyvisa
-
-from app.instruments.base_instrument import BaseInstrument
+from app.instruments.visa_base import BaseVisaInstrument
 
 
-class KikusuiTOS9302Instrument(BaseInstrument):
+class KikusuiTOS9302Instrument(BaseVisaInstrument):
+
+    instrument_label = "Kikusui TOS9302"
 
     # STAT:OPER:TEST:COND? bit masks
     TEST_STATUS_PASS = 1
@@ -39,21 +39,7 @@ class KikusuiTOS9302Instrument(BaseInstrument):
     )
 
     def __init__(self, configuration):
-
-        self.configuration = configuration
-
-        self.connection_config = configuration.get(
-            "connection", {}
-        )
-
-        self.command_config = configuration.get(
-            "commands", {}
-        )
-
-        self.resource_manager = None
-        self.instrument = None
-        self.connected = False
-
+        super().__init__(configuration)
         self.last_test_result = None
 
     # ==================================================
@@ -61,102 +47,35 @@ class KikusuiTOS9302Instrument(BaseInstrument):
     # ==================================================
 
     def connect(self):
-
         if self.connected:
             return True
 
-        resource = self.connection_config.get("resource")
-
-        if not resource:
-            raise ValueError(
-                "Kikusui TOS9302 VISA resource is not configured."
-            )
-
-        backend = self.connection_config.get(
-            "backend", ""
-        ).strip()
-
         try:
-
-            if backend:
-                self.resource_manager = pyvisa.ResourceManager(
-                    backend
-                )
-            else:
-                self.resource_manager = pyvisa.ResourceManager()
-
-            self.instrument = (
-                self.resource_manager.open_resource(resource)
+            self._open_visa_resource(
+                default_timeout=10000,
+                default_read_termination="\n",
+                default_write_termination="\n",
+                missing_resource_message="Kikusui TOS9302 VISA resource is not configured.",
+                mark_connected_early=True,
             )
-
-            self.instrument.timeout = int(
-                self.connection_config.get(
-                    "timeout", 10000
-                )
-            )
-
-            self.instrument.read_termination = (
-                self.connection_config.get(
-                    "read_termination", "\n"
-                )
-            )
-
-            self.instrument.write_termination = (
-                self.connection_config.get(
-                    "write_termination", "\n"
-                )
-            )
-
-            self.connected = True
-
-            # Verify communication immediately.
             self.identify()
-
             return True
-
         except Exception:
-
             self.disconnect()
             raise
 
-
     def disconnect(self):
-
         if self.connected and self.instrument is not None:
+            test_status = int(self._query("STAT:OPER:TEST:COND?"))
+            operation_status = int(self._query("STAT:OPER:COND?"))
 
-            test_status = int(
-                self._query("STAT:OPER:TEST:COND?")
-            )
-
-            operation_status = int(
-                self._query("STAT:OPER:COND?")
-            )
-
-            test_active = bool(
-                test_status & self.ACTIVE_TEST_MASK
-            )
-
-            high_voltage_active = bool(
-                operation_status & 512
-            )
+            test_active = bool(test_status & self.ACTIVE_TEST_MASK)
+            high_voltage_active = bool(operation_status & 512)
 
             if test_active or high_voltage_active:
                 self._abort_test()
 
-        instrument = self.instrument
-        resource_manager = self.resource_manager
-
-        try:
-            if instrument is not None:
-                instrument.close()
-
-        finally:
-            self.instrument = None
-            self.resource_manager = None
-            self.connected = False
-
-            if resource_manager is not None:
-                resource_manager.close()
+        self._close_visa_resources()
 
 
     def identify(self):
@@ -172,20 +91,6 @@ class KikusuiTOS9302Instrument(BaseInstrument):
     # ==================================================
     # SCPI COMMUNICATION
     # ==================================================
-
-    def _write(self, command):
-
-        self._require_connection()
-
-        self.instrument.write(command)
-
-    def _query(self, command):
-
-        self._require_connection()
-
-        response = self.instrument.query(command)
-
-        return response.strip()
 
     def _query_float(self, command):
 
@@ -216,16 +121,6 @@ class KikusuiTOS9302Instrument(BaseInstrument):
             )
 
         return f"{number:g}"
-
-    def _require_connection(self):
-
-        if (
-            not self.connected
-            or self.instrument is None
-        ):
-            raise RuntimeError(
-                "Kikusui TOS9302 is not connected."
-            )
 
     # ==================================================
     # TEST CONFIGURATION

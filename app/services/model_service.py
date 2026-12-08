@@ -9,6 +9,7 @@ from pathlib import Path
 
 from app.core.workflow_validator import WorkflowValidator
 from app.utils.app_paths import AppPaths
+from app.utils.json_io import read_json_file, write_json_atomic
 
 
 class ModelService:
@@ -82,25 +83,7 @@ class ModelService:
     # --------------------------------------------------
 
     def read_json(self, path):
-
-        path = Path(path)
-
-        if not path.exists():
-            raise FileNotFoundError(
-                f"Configuration file not found: {path}"
-            )
-
-        if not path.is_file():
-            raise ValueError(
-                f"Configuration path is not a file: {path}"
-            )
-
-        with path.open(
-            "r",
-            encoding="utf-8"
-        ) as file:
-
-            return json.load(file)
+        return read_json_file(path)
 
     # --------------------------------------------------
     # GLOBAL CONFIGURATION
@@ -742,32 +725,7 @@ class ModelService:
     # --------------------------------------------------
 
     def write_model_json(self, path, data):
-
-        path = Path(path)
-
-        temporary_path = path.with_name(
-            f"{path.name}.tmp"
-        )
-
-        try:
-
-            temporary_path.write_text(
-                json.dumps(
-                    data,
-                    indent=4,
-                    ensure_ascii=False
-                ),
-                encoding="utf-8"
-            )
-
-            temporary_path.replace(path)
-
-        except Exception:
-
-            if temporary_path.exists():
-                temporary_path.unlink()
-
-            raise
+        write_json_atomic(path, data)
 
     # --------------------------------------------------
     # UPDATE MODEL METADATA

@@ -1,5 +1,3 @@
-from pathlib import Path
-
 from PySide6.QtGui import QIcon
 
 from PySide6.QtCore import QTimer, QSize
@@ -17,7 +15,9 @@ from PySide6.QtWidgets import (
     QMessageBox
 )
 
+from app.services.logging_service import LoggingService
 from app.ui.dashboard import DashboardPage
+from app.utils.app_paths import AppPaths
 from app.ui.configuration_page import ConfigurationPage
 from app.ui.dialogs import OperatorDialog
 from app.ui.history_page import HistoryPage
@@ -36,11 +36,9 @@ class MainWindow(QMainWindow):
             "Industrial Safety Test Platform"
         )
 
-        self.asset_root = (
-            Path(__file__).resolve().parents[2] / "assets"
-        )
-
-        self.icon_root = self.asset_root / "icons"
+        self.asset_root = AppPaths.assets_dir()
+        self.icon_root = AppPaths.icons_dir()
+        self.logger = LoggingService()
 
         self.resize(1440, 900)
         self.setMinimumSize(1100, 720)
@@ -323,7 +321,7 @@ class MainWindow(QMainWindow):
                 button.setIcon(QIcon(str(icon_path)))
                 button.setIconSize(QSize(20, 20))
             else:
-                print(f"Icon not found: {icon_path}")
+                self.logger.warning(f"Icon not found: {icon_path}")
 
         button.clicked.connect(
             lambda checked=False, i=index: self.navigate(i)

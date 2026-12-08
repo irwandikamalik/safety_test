@@ -38,6 +38,7 @@ class ACVoltConfirmationWorker(QThread):
         voltage_min_V,
         voltage_max_V,
         measurement_ids=None,
+        interactive_confirmation=False,
         parent=None
     ):
 
@@ -68,12 +69,15 @@ class ACVoltConfirmationWorker(QThread):
             voltage_max_V
         )
 
-        self.measurement_ids = [
-            "voltage",
-            "current",
-            "voltage_frequency",
-            "active_power"
-        ]
+        self.measurement_ids = (
+            list(measurement_ids)
+            if measurement_ids
+            else ["voltage", "current"]
+        )
+
+        self.interactive_confirmation = bool(
+            interactive_confirmation
+        )
         
         self.approval_event = threading.Event()
         self.pass_confirmation_event = threading.Event()
@@ -262,6 +266,17 @@ class ACVoltConfirmationWorker(QThread):
                 configuration
             )
 
+            if self.interactive_confirmation:
+                self.status_changed.emit(
+                    "Waiting for operator safety approval..."
+                )
+                self.approval_event.wait()
+
+                if self._is_stopping():
+                    raise RuntimeError(
+                        "AC Volt Confirmation was cancelled."
+                    )
+
             # ------------------------------------------
             # ACTIVATE PCR500M
             # ------------------------------------------
@@ -282,7 +297,7 @@ class ACVoltConfirmationWorker(QThread):
             )
 
             # ------------------------------------------
-            # 10 SECOND EVALUATION
+            # EVALUATION
             # ------------------------------------------
 
             evaluation_result = (
@@ -300,6 +315,14 @@ class ACVoltConfirmationWorker(QThread):
                 )
 
                 return
+
+            if self.interactive_confirmation:
+                self.status_changed.emit(
+                    "PASS - AC output remains ON. "
+                    "Waiting for operator confirmation..."
+                )
+                self.evaluation_passed.emit(evaluation_result)
+                self._wait_for_pass_confirmation(evaluation_result)
 
             self._shutdown_instruments()
 
@@ -672,6 +695,8 @@ class ACVoltConfirmationWorker(QThread):
         while not self._is_stopping():
 
             if self.pass_confirmation_event.is_set():
+                if self._is_stopping():
+                    break
                 return
 
             result, _ = self._read_power_meter()
@@ -694,6 +719,8 @@ class ACVoltConfirmationWorker(QThread):
             if self.pass_confirmation_event.wait(
                 self.sample_interval_s
             ):
+                if self._is_stopping():
+                    break
                 return
 
         raise RuntimeError(

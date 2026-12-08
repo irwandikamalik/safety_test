@@ -1,112 +1,38 @@
-import re
-
-import pyvisa
-
-from app.instruments.base_instrument import BaseInstrument
+from app.instruments.visa_base import BaseVisaInstrument
+from app.services.logging_service import LoggingService
 
 
-class GenericSCPIInstrument(BaseInstrument):
+class GenericSCPIInstrument(BaseVisaInstrument):
+
+    instrument_label = "Instrument"
 
     def __init__(self, configuration):
-
-        self.configuration = configuration
-        self.connection_config = configuration.get(
-            "connection", {}
-        )
-        self.command_config = configuration.get(
-            "commands", {}
-        )
-
-        self.resource_manager = None
-        self.instrument = None
-        self.connected = False
-
+        super().__init__(configuration)
+        self._logger = LoggingService()
 
     def connect(self):
-
         if self.connected:
             return True
 
-        interface = self.connection_config.get(
-            "interface", "USB"
-        ).upper()
-
-        resource = self.connection_config.get(
-            "resource"
-        )
-
-        if not resource:
-            raise ValueError(
-                "SCPI resource is not configured."
-            )
-
-        timeout = int(
-            self.connection_config.get(
-                "timeout", 5000
-            )
-        )
-
-        backend = self.connection_config.get(
-            "backend", ""
-        ).strip()
-
-        if backend:
-            self.resource_manager = (
-                pyvisa.ResourceManager(backend)
-            )
-        else:
-            self.resource_manager = (
-                pyvisa.ResourceManager()
-            )
-
         try:
-            self.instrument = (
-                self.resource_manager.open_resource(resource)
+            self._open_visa_resource(
+                default_timeout=5000,
+                default_read_termination="\n",
+                default_write_termination="\n",
+                missing_resource_message="SCPI resource is not configured.",
+                mark_connected_early=True,
             )
-
-            self.instrument.timeout = timeout
-
-            self.instrument.read_termination = (
-                self.connection_config.get(
-                    "read_termination", "\n"
-                )
-            )
-
-            self.instrument.write_termination = (
-                self.connection_config.get(
-                    "write_termination", "\n"
-                )
-            )
-
-            self.connected = True
-
-            # Apply instrument startup configuration.
             self._apply_initialization()
-
             return True
-
         except Exception:
             try:
                 self.disconnect()
             except Exception:
                 pass
-
             raise
 
     def disconnect(self):
-
-        try:
-            if self.instrument is not None:
-                self.instrument.close()
-
-        finally:
-            self.instrument = None
-            self.connected = False
-
-            if self.resource_manager is not None:
-                self.resource_manager.close()
-
-            self.resource_manager = None
+        self._close_visa_resources()
 
 
     def _apply_initialization(self):
@@ -147,9 +73,7 @@ class GenericSCPIInstrument(BaseInstrument):
                     f"Missing expected response: {name}"
                 )
 
-            print(
-                f"INSTRUMENT INITIALIZATION: {name}"
-            )
+            self._logger.info(f"INSTRUMENT INITIALIZATION: {name}")
 
             self.instrument.write(set_command)
 
@@ -169,9 +93,8 @@ class GenericSCPIInstrument(BaseInstrument):
                     f"Actual={actual_response}"
                 )
 
-            print(
-                f"INITIALIZATION VERIFIED: "
-                f"{name} = {actual_value}"
+            self._logger.info(
+                f"INITIALIZATION VERIFIED: {name} = {actual_value}"
             )
 
 
@@ -301,9 +224,3 @@ class GenericSCPIInstrument(BaseInstrument):
             f"Invalid numeric response from instrument: {raw_value}"
         )
 
-    def _require_connection(self):
-
-        if not self.connected or self.instrument is None:
-            raise RuntimeError(
-                "Instrument is not connected."
-            )

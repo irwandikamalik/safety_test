@@ -1,33 +1,13 @@
 
-import pyvisa
-
-from pyvisa.constants import (
-    Parity,
-    StopBits,
-    ControlFlow
-)
-
-from app.instruments.base_instrument import BaseInstrument
+from app.instruments.visa_base import BaseVisaInstrument
 
 
-class KikusuiPCR500MInstrument(BaseInstrument):
+class KikusuiPCR500MInstrument(BaseVisaInstrument):
+
+    instrument_label = "Kikusui PCR500M"
 
     def __init__(self, configuration):
-
-        self.configuration = configuration
-
-        self.connection_config = configuration.get(
-            "connection", {}
-        )
-
-        self.command_config = configuration.get(
-            "commands", {}
-        )
-
-        self.resource_manager = None
-        self.instrument = None
-        self.connected = False
-
+        super().__init__(configuration)
         self.output_off_verified = False
 
     # ==================================================
@@ -35,86 +15,31 @@ class KikusuiPCR500MInstrument(BaseInstrument):
     # ==================================================
 
     def connect(self):
-
         if self.connected:
             return True
 
-        resource = self.connection_config.get("resource")
-
-        if not resource:
-            raise ValueError(
-                "PCR500M VISA resource is not configured."
-            )
-
-        backend = self.connection_config.get(
-            "backend", ""
-        ).strip()
-
-        if backend:
-            self.resource_manager = pyvisa.ResourceManager(
-                backend
-            )
-        else:
-            self.resource_manager = pyvisa.ResourceManager()
-
         try:
-
-            self.instrument = (
-                self.resource_manager.open_resource(resource)
+            self._open_visa_resource(
+                default_timeout=5000,
+                default_read_termination="\n",
+                default_write_termination="\r\n",
+                missing_resource_message="PCR500M VISA resource is not configured.",
+                mark_connected_early=True,
             )
-
-            # Mark connected immediately after opening the resource.
-            # This allows disconnect() to attempt output OFF if
-            # serial configuration subsequently fails.
-            self.connected = True
             self.output_off_verified = False
-
-            self.instrument.baud_rate = int(
-                self.connection_config.get(
-                    "baud_rate", 19200
-                )
+            self._apply_serial_settings(
+                default_baud_rate=19200,
+                default_data_bits=8,
+                default_parity="NONE",
+                default_stop_bits=1,
+                default_flow_control="XON_XOFF",
             )
-
-            self.instrument.data_bits = int(
-                self.connection_config.get(
-                    "data_bits", 8
-                )
-            )
-
-            self.instrument.parity = Parity.none
-            self.instrument.stop_bits = StopBits.one
-
-            self.instrument.flow_control = (
-                ControlFlow.xon_xoff
-            )
-
-            self.instrument.read_termination = (
-                self.connection_config.get(
-                    "read_termination", "\n"
-                )
-            )
-
-            self.instrument.write_termination = (
-                self.connection_config.get(
-                    "write_termination", "\r\n"
-                )
-            )
-
-            self.instrument.timeout = int(
-                self.connection_config.get(
-                    "timeout", 5000
-                )
-            )
-
             return True
-
         except Exception:
-
             try:
                 self.disconnect()
             except Exception:
                 pass
-
             raise
 
     def disconnect(self):
@@ -174,18 +99,8 @@ class KikusuiPCR500MInstrument(BaseInstrument):
         # ==============================================
 
         try:
-
-            self.instrument.close()
-
-            self.instrument = None
-            self.connected = False
+            self._close_visa_resources()
             self.output_off_verified = False
-
-            if self.resource_manager is not None:
-
-                self.resource_manager.close()
-                self.resource_manager = None
-
             return True
 
         except Exception as error:

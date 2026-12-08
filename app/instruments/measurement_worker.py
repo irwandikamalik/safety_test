@@ -8,6 +8,7 @@ from datetime import datetime
 from PySide6.QtCore import QThread, Signal
 
 from app.instruments.instrument_manager import InstrumentManager
+from app.services.logging_service import LoggingService
 
 
 class MeasurementWorker(QThread):
@@ -164,13 +165,13 @@ class MeasurementWorker(QThread):
                         f"{identity}"
                     )
 
-                print(
+                LoggingService().info(
                     f"WT310E: Physical instrument verified: {identity}"
                 )
 
             else:
 
-                print(
+                LoggingService().info(
                     "WT310E: Running in simulation mode."
                 )
 

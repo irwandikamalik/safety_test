@@ -6,6 +6,7 @@ from app.storage.csv_storage import CSVStorage
 from app.storage.json_storage import JSONStorage
 from app.storage.txt_storage import TXTStorage
 from app.storage.result_validator import ResultValidator
+from app.utils.app_paths import AppPaths
 
 
 class StorageManager:
@@ -87,32 +88,7 @@ class StorageManager:
 
     @staticmethod
     def _resolve_path(path):
-
-        if not isinstance(path, str) or not path.strip():
-            raise ValueError("Storage path is required.")
-
-        relative_path = Path(path)
-
-        if relative_path.is_absolute():
-            raise ValueError(
-                "Absolute storage paths are not allowed."
-            )
-
-        project_root = Path(__file__).resolve().parents[2]
-
-        resolved_path = (
-            project_root / relative_path
-        ).resolve()
-
-        try:
-            resolved_path.relative_to(project_root.resolve())
-
-        except ValueError:
-            raise ValueError(
-                "Storage path cannot escape the application directory."
-            )
-
-        return resolved_path
+        return AppPaths.resolve_app_path(path, label="Storage path")
 
     def save_result(self, result_record):
 

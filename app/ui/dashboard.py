@@ -14,15 +14,13 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QHeaderView,
-    QTextEdit,
     QProgressBar,
-    QSplitter,
     QMessageBox,
-    QComboBox,
     QLineEdit
 )
 
 from app.services.config_service import ConfigService
+from app.services.logging_service import LoggingService
 from app.core.workflow_engine import WorkflowEngine
 from app.services.model_service import ModelService
 
@@ -30,7 +28,6 @@ from app.ui.dialogs import (
     InputDialog,
     ApprovalDialog,
     MeasurementDialog,
-    ACVoltConfirmationDialog
 )
 
 
@@ -62,9 +59,19 @@ class DashboardPage(QWidget):
 
         self.service = ConfigService()
         self.model_service = ModelService()
+        self.logger = LoggingService()
         self.current_step_row = None
 
+        self._reset_detection_state()
         self.build_ui()
+
+    def _reset_detection_state(self):
+        self.selected_model_id = None
+        self.model_configuration = None
+        self.model_validation = None
+        self.serial_mapping_result = None
+        self.detected_serial_number = None
+        self.detected_field = None
 
     def build_ui(self):
 
@@ -173,7 +180,6 @@ class DashboardPage(QWidget):
 
         self.progress = QProgressBar()
         self.progress.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.progress.text().upper()
         self.progress.setValue(0)
 
         sequence_layout.addWidget(self.progress)
@@ -265,12 +271,7 @@ class DashboardPage(QWidget):
         if self.engine and self.engine.is_running:
             return
 
-        self.selected_model_id = None
-        self.model_configuration = None
-        self.model_validation = None
-        self.serial_mapping_result = None
-        self.detected_serial_number = None
-        self.detected_field = None
+        self._reset_detection_state()
 
         self.model_status_label.setStyleSheet("")
         self.model_status_label.setText(
@@ -288,12 +289,7 @@ class DashboardPage(QWidget):
         serial_number = self.serial_input.text().strip()
 
         # Reset previous detection
-        self.selected_model_id = None
-        self.model_configuration = None
-        self.model_validation = None
-        self.serial_mapping_result = None
-        self.detected_serial_number = None
-        self.detected_field = None
+        self._reset_detection_state()
 
         if hasattr(self, "start_button"):
             self.start_button.setEnabled(False)
@@ -421,12 +417,7 @@ class DashboardPage(QWidget):
 
         except Exception as error:
 
-            self.selected_model_id = None
-            self.model_configuration = None
-            self.model_validation = None
-            self.serial_mapping_result = None
-            self.detected_serial_number = None
-            self.detected_field = None
+            self._reset_detection_state()
 
             self.model_status_label.setStyleSheet(
                 "color: #FF8585; font-weight: bold;"
@@ -443,76 +434,6 @@ class DashboardPage(QWidget):
             )
 
             self.serial_input.setFocus()
-
-    def on_model_changed(self, index):
-
-        if index < 0:
-            return
-
-        if self.engine and self.engine.is_running:
-            return
-
-        model_id = self.model_combo.itemData(index)
-
-        if not model_id:
-            return
-
-        self.selected_model_id = model_id
-
-        self.model_configuration = None
-        self.model_validation = None
-
-        try:
-
-            self.model_configuration = (
-                self.model_service.load_model(model_id)
-            )
-
-            self.model_validation = (
-                self.model_service.validate_model(model_id)
-            )
-
-            if self.model_validation["valid"]:
-
-                self.model_status_label.setStyleSheet(
-                    "color: #77D6A5; font-weight: bold;"
-                )
-
-                self.model_status_label.setText(
-                    f"MODEL READY: {model_id}\n"
-                    "Configuration validation passed. "
-                    "Execution integration is still pending."
-                )
-
-            else:
-
-                errors = self.model_validation["errors"]
-
-                error_text = "\n".join(
-                    f"• {error}" for error in errors
-                )
-
-                self.model_status_label.setStyleSheet(
-                    "color: #FF8585; font-weight: bold;"
-                )
-
-                self.model_status_label.setText(
-                    f"MODEL INVALID: {model_id}\n"
-                    f"{error_text}"
-                )
-
-        except Exception as error:
-
-            self.model_status_label.setStyleSheet(
-                "color: #FF8585; font-weight: bold;"
-            )
-
-            self.model_status_label.setText(
-                f"MODEL ERROR: {error}"
-            )
-
-            self.model_configuration = None
-            self.model_validation = None
 
     def set_operator(self, operator):
         self.operator = operator
@@ -627,7 +548,7 @@ class DashboardPage(QWidget):
         self.sequence_table.setRowCount(0)
 
         test_parameters = (
-            self.model_configuration
+            (self.model_configuration or {})
             .get("parameters", {})
             .get("test_parameters", {})
         )
@@ -796,6 +717,9 @@ class DashboardPage(QWidget):
 
             self.engine.ac_volt_sample_received.connect(
                 self.on_ac_volt_sample_received
+            )
+            self.engine.measurement_sample.connect(
+                self.on_live_measurement_sample
             )
 
             self.engine.log_message.connect(
@@ -993,18 +917,36 @@ class DashboardPage(QWidget):
         elif interaction_type == "ac_volt_confirmation":
 
             parameters = request.get("parameters", {})
-
-            engine = self.engine
-
-            engine.start_ac_volt_confirmation(
-                parameters
+            self.engine.start_ac_volt_confirmation(
+                parameters,
+                interactive=False
             )
+
+        elif interaction_type == "live_measurement":
+            # WorkflowEngine already started MeasurementWorker and will
+            # complete the step automatically once measurement finishes.
+            pass
 
         else:
 
             self.workflow_failed(
                 f"Unsupported interaction: {interaction_type}"
             )
+
+    def on_live_measurement_sample(
+        self,
+        measurements,
+        sample_number,
+        elapsed_s,
+        simulation
+    ):
+        self.on_ac_volt_sample_received(
+            {"measurements": measurements},
+            sample_number,
+            elapsed_s,
+            simulation,
+            "live_measurement",
+        )
 
     def update_sequence_input_result(self, field, value):
 
@@ -1068,14 +1010,13 @@ class DashboardPage(QWidget):
 
         if function == "acw":
 
-            current_A = result.get("current_A")
+            current_mA = result.get("measured_current_mA")
+            if current_mA is None and result.get("current_A") is not None:
+                current_mA = float(result["current_A"]) * 1000
 
-            if current_A is not None:
-
-                current_mA = float(current_A) * 1000
-
+            if current_mA is not None:
                 display_lines.append(
-                    f"Current: {current_mA:.3f} mA"
+                    f"Current: {float(current_mA):.3f} mA"
                 )
 
         # ======================================
@@ -1087,6 +1028,8 @@ class DashboardPage(QWidget):
             test_current = result.get("test_current_A")
             frequency = result.get("frequency_Hz")
             resistance = result.get("measured_resistance_mOhm")
+            if resistance is None and result.get("resistance_ohm") is not None:
+                resistance = float(result["resistance_ohm"]) * 1000
 
             if test_current is not None:
                 display_lines.append(
@@ -1158,20 +1101,7 @@ class DashboardPage(QWidget):
         )
         
     def add_log(self, category, message):
-
-        timestamp = datetime.now().strftime("%H:%M:%S")
-
-        colors = {
-            "SYSTEM": "#78B7ED",
-            "STEP": "#D6E1EE",
-            "SUCCESS": "#77D6A5",
-            "DATABASE": "#75C8D0",
-            "INSTRUMENT": "#75C8D0",
-            "MEASUREMENT": "#8BB7F0",
-            "DONE": "#77D6A5",
-            "ERROR": "#FF8585",
-            "ABORT": "#FF8585"
-        }
+        self.logger.info(f"[UI:{category}] {message}")
 
     def finish_sequence(self):
 
@@ -1227,7 +1157,7 @@ class DashboardPage(QWidget):
 
         QTimer.singleShot(0, self.serial_input.setFocus)
 
-    def mark_current_step_ng(self, ):
+    def mark_current_step_ng(self):
 
         if self.current_step_row is None:
             return
@@ -1244,9 +1174,4 @@ class DashboardPage(QWidget):
             self,
             "Workflow Aborted",
             "Workflow aborted. Current step marked as NG."
-        )
-     
-        self.add_log(
-            "ABORT",
-            "Abort requested. Waiting for safe shutdown..."
         )

@@ -1,7 +1,8 @@
 
 import json
-
 from pathlib import Path
+
+from app.utils.json_io import write_json_atomic
 
 
 class JSONStorage:
@@ -64,33 +65,5 @@ class JSONStorage:
         )
 
         records.append(result_record)
-
-        temporary_path = self.file_path.with_suffix(
-            self.file_path.suffix + ".tmp"
-        )
-
-        try:
-
-            with temporary_path.open(
-                "w",
-                encoding="utf-8"
-            ) as file:
-
-                json.dump(
-                    records,
-                    file,
-                    ensure_ascii=False,
-                    indent=4,
-                    allow_nan=False
-                )
-
-                file.flush()
-
-            temporary_path.replace(self.file_path)
-
-        finally:
-
-            if temporary_path.exists():
-                temporary_path.unlink()
-
+        write_json_atomic(self.file_path, records, allow_nan=False)
         return test_id
