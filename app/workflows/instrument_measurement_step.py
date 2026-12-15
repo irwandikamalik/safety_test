@@ -72,6 +72,7 @@ class InstrumentMeasurementStep(BaseStep):
                 "instrument": instrument_id,
                 "duration_s": duration_s,
                 "sample_interval_s": sample_interval_s,
-                "measurements": measurements
+                "measurements": measurements,
+                "element": parameters.get("element", 1),
             }
         )

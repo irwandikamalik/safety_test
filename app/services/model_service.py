@@ -483,9 +483,9 @@ class ModelService:
                         "enabled",
                         False
                     ),
-                    "configuration_status": model_config.get(
+                    "configuration_status": parameters.get(
                         "configuration_status",
-                        parameters.get(
+                        model_config.get(
                             "configuration_status",
                             "NOT SET"
                         )
@@ -681,9 +681,6 @@ class ModelService:
                 "version": 1
             })
 
-            # New model starts as a draft.
-            model_config["configuration_status"] = "DRAFT"
-
             self.write_model_json(
                 target_directory / "model.json",
                 model_config
@@ -736,7 +733,9 @@ class ModelService:
         model_id,
         model_name,
         description,
-        enabled
+        enabled,
+        configuration_status=None,
+        hardware_approved=None,
     ):
 
         errors = self.validate_model_metadata(
@@ -775,6 +774,51 @@ class ModelService:
                 "Model ID does not match its directory."
             )
 
+        parameters_file = model_directory / "parameters.json"
+        parameters_config = None
+        if (
+            configuration_status is not None
+            or hardware_approved is not None
+        ):
+            if not parameters_file.is_file():
+                raise FileNotFoundError(
+                    f"Model parameters not found: {model_id}"
+                )
+
+            parameters_config = self.read_json(parameters_file)
+            if not isinstance(parameters_config, dict):
+                raise ValueError(
+                    "parameters.json must contain a JSON object."
+                )
+            if parameters_config.get("model_id") != model_id:
+                raise ValueError(
+                    "Model ID in parameters.json does not match "
+                    "the selected model."
+                )
+
+            new_status = (
+                configuration_status
+                if configuration_status is not None
+                else parameters_config.get("configuration_status", "DRAFT")
+            )
+            new_hardware_approved = (
+                hardware_approved
+                if hardware_approved is not None
+                else parameters_config.get("hardware_approved", False)
+            )
+
+            if new_status not in ("DRAFT", "APPROVED", "REJECTED"):
+                raise ValueError("Invalid configuration_status.")
+            if not isinstance(new_hardware_approved, bool):
+                raise ValueError("hardware_approved must be boolean.")
+            if new_hardware_approved and new_status != "APPROVED":
+                raise ValueError(
+                    "Hardware approval requires configuration_status APPROVED."
+                )
+
+            parameters_config["configuration_status"] = new_status
+            parameters_config["hardware_approved"] = new_hardware_approved
+
         self.backup_model(model_id)
 
         model_config.update({
@@ -787,6 +831,9 @@ class ModelService:
             model_file,
             model_config
         )
+
+        if parameters_config is not None:
+            self.write_model_json(parameters_file, parameters_config)
 
     # --------------------------------------------------
     # SERIAL MAPPING DEPENDENCY

@@ -1,5 +1,6 @@
 """Step parameter schema and rule validation."""
 
+import math
 import re
 
 from app.core.validators.schemas import (
@@ -9,6 +10,12 @@ from app.core.validators.schemas import (
     VALIDATION_OPERATORS,
     expected_type_name,
     matches_expected_type,
+)
+from app.core.instrument_profiles import (
+    AC_SUPPLY_FIELDS,
+    AC_VOLT_TEST_FIELDS,
+    JUDGMENT_TYPES,
+    TEST_FUNCTION_SCHEMAS,
 )
 
 
@@ -80,8 +87,16 @@ def validate_step_specific_rules(
 ) -> None:
     if step_type in ("validate_serial", "validate_barcode"):
         _validate_pattern_step(parameters, prefix, errors)
+    elif step_type == "instrument_test":
+        _validate_instrument_test_step(parameters, prefix, errors)
     elif step_type == "instrument_measurement":
         _validate_measurement_step(parameters, prefix, errors)
+    elif step_type == "ac_volt_confirmation":
+        _validate_ac_volt_step(parameters, prefix, errors)
+    elif step_type == "pcr500m_power_supply":
+        _validate_pcr500m_power_supply_step(
+            parameters, prefix, errors
+        )
     elif step_type == "load_data":
         _validate_load_data_step(parameters, prefix, errors)
     elif step_type == "validation_data":
@@ -90,6 +105,148 @@ def validate_step_specific_rules(
         source = parameters.get("source", "result")
         if not isinstance(source, str) or not source.strip():
             errors.append(f"{prefix}: source must be a non-empty string.")
+
+
+def _validate_instrument_test_step(
+    parameters: dict,
+    prefix: str,
+    errors: list,
+) -> None:
+    function = parameters.get("function")
+    test_parameters = parameters.get("test_parameters")
+    if not isinstance(test_parameters, dict) or not test_parameters:
+        errors.append(f"{prefix}: test_parameters cannot be empty.")
+        return
+
+    schema = TEST_FUNCTION_SCHEMAS.get(function)
+    if schema is None:
+        errors.append(f"{prefix}: unsupported instrument test function '{function}'.")
+        return
+
+    _validate_profile_values(
+        test_parameters,
+        schema["required"],
+        schema["optional"],
+        f"{prefix}: test_parameters",
+        errors,
+    )
+
+    if function in ("ecac", "ecdc"):
+        judge_type = test_parameters.get("judge_type")
+        if judge_type not in JUDGMENT_TYPES:
+            errors.append(
+                f"{prefix}: judge_type must be one of "
+                f"{', '.join(JUDGMENT_TYPES)}."
+            )
+
+    lower = test_parameters.get("lower")
+    upper = test_parameters.get("upper")
+    if (
+        isinstance(lower, (int, float))
+        and not isinstance(lower, bool)
+        and isinstance(upper, (int, float))
+        and not isinstance(upper, bool)
+        and lower > upper
+    ):
+        errors.append(f"{prefix}: lower cannot exceed upper.")
+
+
+def _validate_ac_volt_step(
+    parameters: dict,
+    prefix: str,
+    errors: list,
+) -> None:
+    validate_string_list(
+        parameters.get("measurements"),
+        f"{prefix}: measurements",
+        errors,
+        require_non_empty=True,
+        unique=True,
+    )
+
+    test_parameters = parameters.get("test_parameters")
+    if not isinstance(test_parameters, dict):
+        return
+    if not test_parameters:
+        errors.append(f"{prefix}: test_parameters cannot be empty.")
+        return
+
+    power_supply = test_parameters.get("power_supply")
+    if not isinstance(power_supply, dict) or not power_supply:
+        errors.append(
+            f"{prefix}: test_parameters.power_supply must be a non-empty object."
+        )
+    else:
+        _validate_profile_values(
+            power_supply,
+            AC_SUPPLY_FIELDS,
+            {},
+            f"{prefix}: test_parameters.power_supply",
+            errors,
+        )
+
+    _validate_profile_values(
+        test_parameters,
+        AC_VOLT_TEST_FIELDS,
+        {},
+        f"{prefix}: test_parameters",
+        errors,
+    )
+
+    lower = test_parameters.get("lower")
+    upper = test_parameters.get("upper")
+    if (
+        _is_number(lower)
+        and _is_number(upper)
+        and lower > upper
+    ):
+        errors.append(f"{prefix}: lower cannot exceed upper.")
+
+    _validate_measurement_element(parameters, prefix, errors)
+
+
+def _validate_pcr500m_power_supply_step(
+    parameters: dict,
+    prefix: str,
+    errors: list,
+) -> None:
+    test_parameters = parameters.get("test_parameters")
+    if not isinstance(test_parameters, dict) or not test_parameters:
+        errors.append(f"{prefix}: test_parameters cannot be empty.")
+        return
+
+    supply_parameters = test_parameters.get("power_supply")
+    if not isinstance(supply_parameters, dict) or not supply_parameters:
+        errors.append(
+            f"{prefix}: test_parameters.power_supply "
+            "must be a non-empty object."
+        )
+        return
+
+    _validate_profile_values(
+        supply_parameters,
+        AC_SUPPLY_FIELDS,
+        {},
+        f"{prefix}: test_parameters.power_supply",
+        errors,
+    )
+
+    voltage_range = supply_parameters.get("voltage_range_V")
+    output_voltage = supply_parameters.get("output_voltage_V")
+    frequency = supply_parameters.get("frequency_Hz")
+
+    if _is_number(voltage_range) and voltage_range != 270:
+        errors.append(
+            f"{prefix}: PCR500M supports the verified 270 V range only."
+        )
+    if _is_number(output_voltage) and output_voltage > 275:
+        errors.append(
+            f"{prefix}: PCR500M output_voltage_V cannot exceed 275 V."
+        )
+    if _is_number(frequency) and not 40 <= frequency <= 500:
+        errors.append(
+            f"{prefix}: PCR500M frequency_Hz must be between 40 and 500 Hz."
+        )
 
 
 def _validate_pattern_step(parameters: dict, prefix: str, errors: list) -> None:
@@ -117,14 +274,84 @@ def _validate_pattern_step(parameters: dict, prefix: str, errors: list) -> None:
 def _validate_measurement_step(parameters: dict, prefix: str, errors: list) -> None:
     for key, default in (("duration_s", 10), ("sample_interval_s", 1)):
         value = parameters.get(key, default)
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        if not _is_number(value) or value <= 0:
             errors.append(f"{prefix}: {key} must be greater than zero.")
 
     measurements = parameters.get("measurements")
-    if measurements is not None:
-        validate_string_list(
-            measurements, f"{prefix}: measurements", errors, require_non_empty=True
+    validate_string_list(
+        measurements,
+        f"{prefix}: measurements",
+        errors,
+        require_non_empty=True,
+        unique=True,
+    )
+    _validate_measurement_element(parameters, prefix, errors)
+
+
+def _validate_profile_values(
+    values: dict,
+    required: dict,
+    optional: dict,
+    prefix: str,
+    errors: list,
+) -> None:
+    for key, definition in required.items():
+        if key not in values:
+            errors.append(f"{prefix}.{key} is required.")
+            continue
+        _validate_profile_value(key, values[key], definition[1], prefix, errors)
+
+    for key, definition in optional.items():
+        if key in values:
+            _validate_profile_value(key, values[key], definition[1], prefix, errors)
+
+
+def _validate_profile_value(
+    key: str,
+    value,
+    expected_type,
+    prefix: str,
+    errors: list,
+) -> None:
+    if expected_type is float:
+        if not _is_number(value):
+            errors.append(f"{prefix}.{key} must be a number.")
+            return
+        if key == "lower" and value < 0:
+            errors.append(f"{prefix}.{key} cannot be negative.")
+        elif key not in ("lower", "simulation_current_mA") and value <= 0:
+            errors.append(f"{prefix}.{key} must be greater than zero.")
+        elif key == "simulation_current_mA" and value < 0:
+            errors.append(f"{prefix}.{key} cannot be negative.")
+        return
+
+    if not isinstance(value, expected_type):
+        errors.append(
+            f"{prefix}.{key} must be {expected_type.__name__}."
         )
+
+
+def _is_number(value) -> bool:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _validate_measurement_element(
+    parameters: dict,
+    prefix: str,
+    errors: list,
+) -> None:
+    element = parameters.get("element")
+    if element is not None and (
+        isinstance(element, bool)
+        or not isinstance(element, int)
+        or element < 1
+    ):
+        errors.append(f"{prefix}: element must be a positive integer.")
 
 
 def _validate_load_data_step(parameters: dict, prefix: str, errors: list) -> None:

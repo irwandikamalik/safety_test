@@ -10,6 +10,10 @@ from app.workflows.approval_step import ApprovalStep
 from app.workflows.instrument_test_step import InstrumentTestStep
 from app.workflows.instrument_measurement_step import InstrumentMeasurementStep
 from app.workflows.ac_volt_confirmation_step import ACVoltConfirmationStep
+from app.workflows.pcr500m_power_supply_step import (
+    PCR500MPowerSupplyOffStep,
+    PCR500MPowerSupplyStep,
+)
 from app.workflows.build_result_step import BuildResultStep
 from app.workflows.save_result_step import SaveResultStep
 
@@ -29,6 +33,8 @@ class StepRegistry:
         self.register(InstrumentTestStep)
         self.register(InstrumentMeasurementStep)
         self.register(ACVoltConfirmationStep)
+        self.register(PCR500MPowerSupplyStep)
+        self.register(PCR500MPowerSupplyOffStep)
         self.register(BuildResultStep)
         self.register(SaveResultStep)
 

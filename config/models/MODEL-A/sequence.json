@@ -52,7 +52,17 @@
             "name": "AC Hipot Test",
             "parameters": {
                 "function": "acw",
-                "instrument": "kikusui_tos9302"
+                "instrument": "kikusui_tos9302",
+                "test_parameters": {
+                    "test_voltage_V": 1400.0,
+                    "limit_voltage_V": 5500.0,
+                    "frequency_Hz": 50.0,
+                    "upper": 18.0,
+                    "test_time_s": 3.0,
+                    "rise_time_s": 1.0,
+                    "fall_time_s": 1.0,
+                    "lower": 0.0
+                }
             },
             "type": "instrument_test"
         },
@@ -77,8 +87,20 @@
                     "current_frequency",
                     "voltage_frequency"
                 ],
+                "element": 1,
                 "power_meter": "wt310e",
-                "power_supply": "kikusui_pcr500m"
+                "power_supply": "kikusui_pcr500m",
+                "test_parameters": {
+                    "power_supply": {
+                        "voltage_range_V": 270,
+                        "output_voltage_V": 230,
+                        "frequency_Hz": 50.0
+                    },
+                    "evaluation_duration_s": 10.0,
+                    "sample_interval_s": 1.0,
+                    "lower": 220.0,
+                    "upper": 240.0
+                }
             },
             "type": "ac_volt_confirmation"
         },

@@ -77,9 +77,41 @@ QComboBox#SequenceModelSelector QAbstractItemView::item:hover {
 ========================================== */
 
 QWidget {
+    background-color: #F3F5F8;
     font-family: "Segoe UI";
     font-size: 10pt;
     color: #263449;
+}
+
+QLabel {
+    background-color: transparent;
+}
+
+QGroupBox {
+    background-color: #FFFFFF;
+    color: #263449;
+    border: 1px solid #E0E6ED;
+    border-radius: 8px;
+    margin-top: 12px;
+    padding: 12px;
+}
+
+QGroupBox::title {
+    subcontrol-origin: margin;
+    subcontrol-position: top left;
+    left: 12px;
+    padding: 0 5px;
+    color: #263449;
+    background-color: #FFFFFF;
+}
+
+QScrollArea {
+    background-color: #F3F5F8;
+    border: none;
+}
+
+QScrollArea QWidget#qt_scrollarea_viewport {
+    background-color: #F3F5F8;
 }
 
 QMainWindow {

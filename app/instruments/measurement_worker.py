@@ -25,7 +25,8 @@ class MeasurementWorker(QThread):
         instrument_id,
         duration_s,
         sample_interval_s,
-        measurement_ids=None
+        measurement_ids=None,
+        element=None
     ):
 
         super().__init__()
@@ -38,6 +39,7 @@ class MeasurementWorker(QThread):
         self.duration_s = float(duration_s)
         self.sample_interval_s = float(sample_interval_s)
         self.measurement_ids = measurement_ids
+        self.element = element
 
         self.stop_event = threading.Event()
 
@@ -187,7 +189,8 @@ class MeasurementWorker(QThread):
 
                 result = manager.read_measurements(
                     self.instrument_id,
-                    measurement_ids=self.measurement_ids
+                    measurement_ids=self.measurement_ids,
+                    element=self.element,
                 )
 
                 elapsed = time.monotonic() - started_at

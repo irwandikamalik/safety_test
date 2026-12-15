@@ -70,29 +70,44 @@ STEP_SCHEMAS = {
         "required": {
             "instrument": str,
             "function": str,
-        },
-        "optional": {
             "test_parameters": dict,
         },
+        "optional": {},
     },
     "instrument_measurement": {
         "required": {
             "instrument": str,
+            "measurements": list,
         },
         "optional": {
             "duration_s": (int, float),
             "sample_interval_s": (int, float),
-            "measurements": list,
+            "element": int,
         },
     },
     "ac_volt_confirmation": {
         "required": {
             "power_supply": str,
             "power_meter": str,
+            "measurements": list,
+            "test_parameters": dict,
         },
         "optional": {
-            "measurements": list,
+            "element": int,
         },
+    },
+    "pcr500m_power_supply": {
+        "required": {
+            "power_supply": str,
+            "test_parameters": dict,
+        },
+        "optional": {},
+    },
+    "pcr500m_power_supply_off": {
+        "required": {
+            "power_supply": str,
+        },
+        "optional": {},
     },
     "load_data": {
         "required": {

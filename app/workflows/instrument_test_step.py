@@ -159,52 +159,11 @@ class InstrumentTestStep(BaseStep):
                     "Test configuration has not been approved."
                 )
 
-        parameter_groups = parameter_configuration.get(
-            "test_parameters",
-            {}
-        )
-
-        parameter_group = {
-            "acw": "acw",
-            "ecac": "ecac",
-            "ecdc": "ecdc"
-        }.get(function)
-
-        if parameter_group is None:
+        test_parameters = parameters.get("test_parameters")
+        if not isinstance(test_parameters, dict) or not test_parameters:
             raise ValueError(
-                f"Unsupported instrument test function: {function}"
+                "Step test_parameters must be a non-empty object."
             )
-
-        test_parameters = dict(
-            parameter_configuration.get(
-                "limits",
-                {}
-            )
-        )
-
-        configured_parameters = parameter_groups.get(
-            parameter_group,
-            {}
-        )
-
-        if not isinstance(configured_parameters, dict):
-            raise ValueError(
-                f"Invalid test parameter group: {parameter_group}"
-            )
-
-        test_parameters.update(configured_parameters)
-
-        step_parameters = parameters.get(
-            "test_parameters",
-            {}
-        )
-
-        if not isinstance(step_parameters, dict):
-            raise ValueError(
-                "Step test_parameters must be an object."
-            )
-
-        test_parameters.update(step_parameters)
 
         runtime.log(
             "INSTRUMENT",
@@ -227,7 +186,7 @@ class InstrumentTestStep(BaseStep):
             result = instrument_manager.execute_test(
                 instrument_id,
                 function,
-                test_parameters
+                dict(test_parameters)
             )
 
         finally:

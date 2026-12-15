@@ -1,3 +1,5 @@
+import math
+
 from app.instruments.base_instrument import BaseInstrument
 
 
@@ -165,25 +167,18 @@ class SimulationInstrument(BaseInstrument):
 
     def _simulate_ground_bond(self, function, parameters):
 
-        judge_type = parameters.get(
+        judge_type = str(parameters.get(
             "judge_type",
             "resistance"
-        )
+        )).strip().lower()
 
-        if judge_type != "resistance":
+        if judge_type not in ("resistance", "current"):
             raise ValueError(
                 f"Unsupported Ground Bond judge type: {judge_type}"
             )
 
         test_current = float(
             parameters.get("test_current_A", 0)
-        )
-
-        measured_resistance = float(
-            parameters.get(
-                "simulation_resistance_mOhm",
-                80.0
-            )
         )
 
         duration = float(
@@ -193,32 +188,41 @@ class SimulationInstrument(BaseInstrument):
             )
         )
 
-        # Parameter "upper" dan "lower" pada konfigurasi
-        # dinyatakan dalam Ohm.
-        #
-        # Hasil simulasi menggunakan mOhm.
-        #
-        # Contoh:
-        # 0.2 Ohm = 200 mOhm
-
-        if "upper" in parameters:
-
-            upper_resistance = (
-                float(parameters["upper"]) * 1000
-            )
-
-        else:
-
-            upper_resistance = float(
+        if judge_type == "resistance":
+            measured_resistance = float(
                 parameters.get(
-                    "resistance_limit_mOhm",
-                    100.0
+                    "simulation_resistance_mOhm",
+                    80.0
                 )
             )
-
-        lower_resistance = float(
-            parameters.get("lower", 0.0)
-        ) * 1000
+            upper_resistance = (
+                float(parameters["upper"]) * 1000
+                if "upper" in parameters
+                else float(
+                    parameters.get("resistance_limit_mOhm", 100.0)
+                )
+            )
+            lower_resistance = float(
+                parameters.get("lower", 0.0)
+            ) * 1000
+            measured_value = measured_resistance
+            lower_limit = lower_resistance
+            upper_limit = upper_resistance
+            measured_key = "measured_resistance_mOhm"
+            lower_key = "lower_resistance_mOhm"
+            upper_key = "upper_resistance_mOhm"
+        else:
+            measured_current = float(
+                parameters.get("simulation_current_A", 0.08)
+            )
+            upper_current = float(parameters["upper"])
+            lower_current = float(parameters.get("lower", 0.0))
+            measured_value = measured_current
+            lower_limit = lower_current
+            upper_limit = upper_current
+            measured_key = "measured_current_A"
+            lower_key = "lower_current_A"
+            upper_key = "upper_current_A"
 
         rise_time = float(
             parameters.get("rise_time_s", 0.0)
@@ -233,8 +237,8 @@ class SimulationInstrument(BaseInstrument):
         if (
             test_current <= 0
             or duration <= 0
-            or upper_resistance <= 0
-            or lower_resistance < 0
+            or upper_limit <= 0
+            or lower_limit < 0
             or rise_time < 0
             or fall_time < 0
         ):
@@ -242,19 +246,15 @@ class SimulationInstrument(BaseInstrument):
                 "Invalid Ground Bond Test parameters."
             )
 
-        passed = (
-            lower_resistance
-            <= measured_resistance
-            <= upper_resistance
-        )
+        passed = lower_limit <= measured_value <= upper_limit
 
         result = {
             "function": function,
             "judge_type": judge_type,
             "test_current_A": test_current,
-            "measured_resistance_mOhm": measured_resistance,
-            "lower_resistance_mOhm": lower_resistance,
-            "upper_resistance_mOhm": upper_resistance,
+            measured_key: measured_value,
+            lower_key: lower_limit,
+            upper_key: upper_limit,
             "test_time_s": duration,
             "rise_time_s": rise_time,
             "fall_time_s": fall_time,
@@ -401,7 +401,11 @@ class SimulationInstrument(BaseInstrument):
             state_key
         ] = self.configuration_state.copy()
 
-    def output_on(self, safety_approved=False):
+    def output_on(
+        self,
+        safety_approved=False,
+        expected_configuration=None,
+    ):
 
         if not self.connected:
             raise RuntimeError(
@@ -452,6 +456,59 @@ class SimulationInstrument(BaseInstrument):
         if not 40 <= frequency <= 500:
             raise RuntimeError(
                 "Invalid simulated output frequency."
+            )
+
+        expected_values = expected_configuration or {
+            "voltage_range_V": 270.0,
+            "output_voltage_V": 230.0,
+            "frequency_Hz": 50.0,
+        }
+        if not isinstance(expected_values, dict):
+            raise ValueError(
+                "Expected PCR500M simulation configuration "
+                "must be an object."
+            )
+        if any(
+            isinstance(expected_values.get(key), bool)
+            for key in (
+                "voltage_range_V",
+                "output_voltage_V",
+                "frequency_Hz",
+            )
+        ):
+            raise ValueError(
+                "Expected PCR500M simulation settings must be numeric."
+            )
+
+        try:
+            expected = {
+                "voltage_range_V": float(
+                    expected_values["voltage_range_V"]
+                ),
+                "output_voltage_V": float(
+                    expected_values["output_voltage_V"]
+                ),
+                "frequency_Hz": float(
+                    expected_values["frequency_Hz"]
+                ),
+            }
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError(
+                "Expected PCR500M simulation configuration is incomplete."
+            ) from error
+        if not all(math.isfinite(value) for value in expected.values()):
+            raise ValueError(
+                "Expected PCR500M simulation settings must be finite."
+            )
+
+        if (
+            expected["voltage_range_V"] != voltage_range
+            or abs(expected["output_voltage_V"] - output_voltage) >= 0.01
+            or abs(expected["frequency_Hz"] - frequency) >= 0.01
+        ):
+            raise RuntimeError(
+                "PCR500M simulation configuration does not match "
+                "the approved settings."
             )
 
         self.configuration_state["output_status"] = "ON"

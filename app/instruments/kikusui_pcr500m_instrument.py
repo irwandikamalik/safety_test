@@ -1,3 +1,4 @@
+import math
 
 from app.instruments.visa_base import BaseVisaInstrument
 
@@ -302,7 +303,11 @@ class KikusuiPCR500MInstrument(BaseVisaInstrument):
     # OUTPUT CONTROL
     # ==================================================
 
-    def output_on(self, safety_approved=False):
+    def output_on(
+        self,
+        safety_approved=False,
+        expected_configuration=None,
+    ):
 
         self._require_connection()
 
@@ -324,12 +329,71 @@ class KikusuiPCR500MInstrument(BaseVisaInstrument):
                     "PCR500M output must be OFF before activation."
                 )
 
-            expected = {
-                "output_mode": "AC",
+            expected_values = expected_configuration or {
                 "voltage_range_V": 270.0,
                 "output_voltage_V": 230.0,
-                "frequency_Hz": 50.0
+                "frequency_Hz": 50.0,
             }
+            if not isinstance(expected_values, dict):
+                raise ValueError(
+                    "Expected PCR500M configuration must be an object."
+                )
+            if any(
+                isinstance(expected_values.get(key), bool)
+                for key in (
+                    "voltage_range_V",
+                    "output_voltage_V",
+                    "frequency_Hz",
+                )
+            ):
+                raise ValueError(
+                    "Expected PCR500M settings must be numeric."
+                )
+
+            try:
+                expected = {
+                    "output_mode": "AC",
+                    "voltage_range_V": float(
+                        expected_values["voltage_range_V"]
+                    ),
+                    "output_voltage_V": float(
+                        expected_values["output_voltage_V"]
+                    ),
+                    "frequency_Hz": float(
+                        expected_values["frequency_Hz"]
+                    ),
+                }
+            except (KeyError, TypeError, ValueError) as error:
+                raise ValueError(
+                    "Expected PCR500M voltage range, output voltage, "
+                    "and frequency are required."
+                ) from error
+            if not all(
+                math.isfinite(value)
+                for value in (
+                    expected["voltage_range_V"],
+                    expected["output_voltage_V"],
+                    expected["frequency_Hz"],
+                )
+            ):
+                raise ValueError(
+                    "Expected PCR500M configuration values must be finite."
+                )
+
+            if expected["voltage_range_V"] != 270:
+                raise ValueError(
+                    "PCR500M output activation requires the verified "
+                    "270 V range."
+                )
+            if not 0 < expected["output_voltage_V"] <= 275:
+                raise ValueError(
+                    "PCR500M output voltage must be greater than 0 "
+                    "and not exceed 275 V."
+                )
+            if not 40 <= expected["frequency_Hz"] <= 500:
+                raise ValueError(
+                    "PCR500M frequency must be between 40 and 500 Hz."
+                )
 
             if actual["output_mode"].upper() != "AC":
                 raise RuntimeError(

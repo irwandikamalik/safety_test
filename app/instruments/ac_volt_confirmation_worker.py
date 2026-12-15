@@ -39,7 +39,8 @@ class ACVoltConfirmationWorker(QThread):
         voltage_max_V,
         measurement_ids=None,
         interactive_confirmation=False,
-        parent=None
+        parent=None,
+        measurement_element=None,
     ):
 
         super().__init__(parent)
@@ -74,6 +75,7 @@ class ACVoltConfirmationWorker(QThread):
             if measurement_ids
             else ["voltage", "current"]
         )
+        self.measurement_element = measurement_element
 
         self.interactive_confirmation = bool(
             interactive_confirmation
@@ -289,7 +291,8 @@ class ACVoltConfirmationWorker(QThread):
 
             self.instrument_manager.output_on(
                 self.power_supply_id,
-                safety_approved=True
+                safety_approved=True,
+                expected_configuration=self.power_supply_parameters,
             )
 
             self.status_changed.emit(
@@ -457,7 +460,8 @@ class ACVoltConfirmationWorker(QThread):
 
             result = self.instrument_manager.read_measurements(
                 self.power_meter_id,
-                self.measurement_ids
+                self.measurement_ids,
+                element=self.measurement_element,
             )
 
             measurements = (

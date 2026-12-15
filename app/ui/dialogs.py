@@ -14,7 +14,8 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QDialogButtonBox,
     QProgressBar,
-    QFrame
+    QFrame,
+    QMessageBox
 )
 
 from app.services.config_service import ConfigService
@@ -71,15 +72,38 @@ class OperatorDialog(QDialog):
             self.validate_operator
         )
 
+    def reject(self):
+        QMessageBox.warning(
+            self,
+            "Login Wajib",
+            "Login operator wajib dilakukan sebelum menggunakan aplikasi."
+        )
+
+    def closeEvent(self, event):
+        event.accept()
+
     def validate_operator(self):
         operator_id = self.operator_input.text().strip()
 
         for operator in self.operator_config["operators"]:
             if operator_id == operator["id"]:
+                role = str(
+                    operator.get("role", operator.get("rule", ""))
+                ).strip().lower()
+
+                if role == "user":
+                    role = "operator"
+
+                if role not in ("admin", "operator"):
+                    self.error_label.setText(
+                        "Role operator tidak valid."
+                    )
+                    return
+
                 self.operator = {
                     "name": operator["name"],
                     "id": operator["id"],
-                    "rule": operator["rule"],
+                    "role": role,
                 }
                 self.error_label.clear()
                 self.accept()
@@ -554,6 +578,11 @@ class ACVoltConfirmationDialog(QDialog):
                 background-color: #1E293B;
                 border: 1px solid #334155;
                 border-radius: 10px;
+            }
+
+            QFrame#ACMeasurementPanel QLabel {
+                background-color: transparent;
+                color: #F8FAFC;
             }
         """)
 

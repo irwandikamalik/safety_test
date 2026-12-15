@@ -55,6 +55,7 @@
             "name": "Instrument Measurement",
             "parameters": {
                 "duration_s": 5,
+                "element": 1,
                 "instrument": "wt310e",
                 "measurements": [
                     "voltage",

@@ -18,14 +18,20 @@ def test_elapsed_timer_updates_and_stops():
 
     page = DashboardPage()
     page.model_configuration = {
-        "parameters": {
-            "test_parameters": {
-                "ac_volt_confirmation": {
-                    "evaluation_duration_s": 2
+        "sequence": {
+            "steps": [
+                {
+                    "type": "ac_volt_confirmation",
+                    "parameters": {
+                        "test_parameters": {
+                            "evaluation_duration_s": 2
+                        }
+                    },
                 }
-            }
+            ]
         }
     }
+    page.current_step_row = 0
 
     original_monotonic = dashboard_module.time.monotonic
     clock = [100.0]

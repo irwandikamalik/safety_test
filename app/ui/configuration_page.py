@@ -464,6 +464,28 @@ class ConfigurationPage(QWidget):
 
         self.load_file(path)
 
+        sequence_editor = self.sequence_editors[path]
+        try:
+            model_directory = self.model_service.get_model_directory(
+                self.current_model_id
+            )
+            model_instruments = self.model_service.read_json(
+                model_directory / "instruments.json"
+            )
+            instrument_catalog = self.model_service.load_instrument_catalog()
+            sequence_editor.set_instrument_context(
+                model_instruments,
+                instrument_catalog,
+            )
+        except (OSError, TypeError, ValueError) as error:
+            sequence_editor.clear_instrument_context()
+            QMessageBox.warning(
+                self,
+                "Instrument Options Unavailable",
+                "Instrument-specific step options could not be loaded:\n"
+                f"{error}",
+            )
+
         page = self.editor_pages[path]
         tab_index = self.tabs.indexOf(page)
 
@@ -787,6 +809,40 @@ class ConfigurationPage(QWidget):
         # 3. Save configuration.
         try:
 
+            approval_invalidated = False
+            if self.dynamic_model:
+                sequence = self.get_current_sequence()
+                saved_sequence = json.loads(
+                    self.service.read_config(path)
+                )
+                if sequence != saved_sequence:
+                    parameters_path = (
+                        f"models/{self.current_model_id}/parameters.json"
+                    )
+                    parameters = json.loads(
+                        self.service.read_config(parameters_path)
+                    )
+                    if not isinstance(parameters, dict):
+                        raise ValueError(
+                            "parameters.json must contain a JSON object."
+                        )
+
+                    if (
+                        parameters.get("configuration_status") != "DRAFT"
+                        or parameters.get("hardware_approved") is not False
+                    ):
+                        parameters["configuration_status"] = "DRAFT"
+                        parameters["hardware_approved"] = False
+                        self.service.save_config(
+                            parameters_path,
+                            json.dumps(
+                                parameters,
+                                indent=4,
+                                ensure_ascii=False
+                            )
+                        )
+                        approval_invalidated = True
+
             self.service.save_config(
                 path,
                 editor.toPlainText()
@@ -796,10 +852,16 @@ class ConfigurationPage(QWidget):
 
             if show_message:
 
+                message = f"Saved successfully:\n{path}"
+                if approval_invalidated:
+                    message += (
+                        "\n\nHardware approval was reset to DRAFT "
+                        "because the workflow changed."
+                    )
                 QMessageBox.information(
                     self,
                     "Configuration Saved",
-                    f"Saved successfully:\n{path}"
+                    message
                 )
 
             return True

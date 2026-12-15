@@ -19,7 +19,22 @@
             "name": "AC Hipot Test",
             "parameters": {
                 "function": "acw",
-                "instrument": "kikusui_tos9302"
+                "instrument": "kikusui_tos9302",
+                "test_parameters": {
+                    "test_voltage_V": 1400.0,
+                    "limit_voltage_V": 5500.0,
+                    "frequency_Hz": 50.0,
+                    "upper": 18.0,
+                    "upper_mA": 18.0,
+                    "test_time_s": 3.0,
+                    "rise_time_s": 1.0,
+                    "fall_time_s": 1.0,
+                    "lower": 0.0,
+                    "lower_mA": 0.0,
+                    "withstand_current_max_mA": 5.0,
+                    "input_voltage_min_V": 220,
+                    "input_voltage_max_V": 240
+                }
             },
             "type": "instrument_test"
         },
@@ -29,7 +44,21 @@
             "name": "Ground Bond Test",
             "parameters": {
                 "function": "ecac",
-                "instrument": "kikusui_tos9302"
+                "instrument": "kikusui_tos9302",
+                "test_parameters": {
+                    "judge_type": "resistance",
+                    "test_current_A": 25.0,
+                    "limit_current_A": 42.0,
+                    "frequency_Hz": 60.0,
+                    "upper": 0.2,
+                    "test_time_s": 5.0,
+                    "rise_time_s": 1.0,
+                    "fall_time_s": 1.0,
+                    "lower": 0.0,
+                    "withstand_current_max_mA": 5.0,
+                    "input_voltage_min_V": 220,
+                    "input_voltage_max_V": 240
+                }
             },
             "type": "instrument_test"
         },

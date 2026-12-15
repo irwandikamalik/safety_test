@@ -1,5 +1,8 @@
 from app.core.step_registry import StepRegistry
-from app.core.validators.dependency_validator import validate_sequence_dependencies
+from app.core.validators.dependency_validator import (
+    validate_power_supply_lifecycle,
+    validate_sequence_dependencies,
+)
 from app.core.validators.instrument_validator import (
     validate_instrument_configuration,
     validate_step_instruments,
@@ -114,9 +117,10 @@ class WorkflowValidator:
             )
 
     def _validate_parameters(self, parameters):
-        if not isinstance(parameters.get("test_parameters"), dict):
+        test_parameters = parameters.get("test_parameters")
+        if test_parameters is not None and not isinstance(test_parameters, dict):
             self.errors.append(
-                "parameters.json: test_parameters must be an object."
+                "parameters.json: legacy test_parameters must be an object."
             )
 
         model_id = parameters.get("model_id")
@@ -127,6 +131,16 @@ class WorkflowValidator:
         if hardware_approved is not None and not isinstance(hardware_approved, bool):
             self.errors.append(
                 "parameters.json: hardware_approved must be boolean."
+            )
+
+        configuration_status = parameters.get("configuration_status")
+        if configuration_status is not None and configuration_status not in (
+            "DRAFT",
+            "APPROVED",
+            "REJECTED",
+        ):
+            self.errors.append(
+                "parameters.json: invalid configuration_status."
             )
 
     def _validate_sequence(self, sequence, model_instruments, instrument_catalog):
@@ -193,6 +207,7 @@ class WorkflowValidator:
             )
 
         validate_sequence_dependencies(steps, self.errors)
+        validate_power_supply_lifecycle(steps, self.errors)
 
     def _validate_step_id(self, step, prefix, step_ids):
         step_id = step.get("id")

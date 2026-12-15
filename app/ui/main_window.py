@@ -23,8 +23,8 @@ from app.ui.dialogs import OperatorDialog
 from app.ui.history_page import HistoryPage
 from app.ui.instrument_configuration_page import InstrumentConfigurationPage
 from app.ui.model_management_page import ModelManagementPage
+from app.ui.operator_management_page import OperatorManagementPage
 from app.ui.serial_mapping_page import SerialMappingPage
-from app.ui.model_configuration_page import ModelConfigurationPage
 
 class MainWindow(QMainWindow):
 
@@ -45,6 +45,8 @@ class MainWindow(QMainWindow):
 
         self.operator = None
         self.nav_buttons = []
+        self.configuration_caption = None
+        self._close_after_workflow = False
 
         self.build_ui()
 
@@ -97,6 +99,7 @@ class MainWindow(QMainWindow):
         caption = QLabel("CONFIGURATION")
         caption.setObjectName("SidebarCaption")
         side_layout.addWidget(caption)
+        self.configuration_caption = caption
 
         self.create_nav_button(
             "Model Management", 2, side_layout,
@@ -104,20 +107,20 @@ class MainWindow(QMainWindow):
         )
 
         self.create_nav_button(
-            "Model Configuration", 3, side_layout, "model-configuration.svg"
+            "Serial Mapping", 3, side_layout, "serial-mapping.svg"
         )
 
         self.create_nav_button(
-            "Serial Mapping", 4, side_layout, "serial-mapping.svg"
+            "Sequence JSON", 4, side_layout, "workflow-editor.svg"
         )
 
         self.create_nav_button(
-            "Sequence JSON", 5, side_layout, "workflow-editor.svg"
-        )
-
-        self.create_nav_button(
-            "Instrument Configuration", 6, side_layout,
+            "Instrument Configuration", 5, side_layout,
             "instrument-configuration.svg"
+        )
+
+        self.create_nav_button(
+            "Operator Management", 6, side_layout
         )
 
         side_layout.addStretch()
@@ -184,6 +187,9 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
 
         self.dashboard = DashboardPage()
+        self.dashboard.workflow_stopped.connect(
+            self._close_after_workflow_stop
+        )
         self.history_page = HistoryPage()
 
         # ==========================================
@@ -193,8 +199,6 @@ class MainWindow(QMainWindow):
         self.model_management_page = ModelManagementPage()
 
         self.model_management_page.dashboard = self.dashboard
-
-        self.model_configuration_page = ModelConfigurationPage()
 
         self.mapping_page = SerialMappingPage()
 
@@ -208,14 +212,24 @@ class MainWindow(QMainWindow):
             workflow_is_active=self.is_workflow_active
         )
 
+        self.operator_management_page = OperatorManagementPage(
+            workflow_is_active=self.is_workflow_active
+        )
+        self.operator_management_page.operator_updated.connect(
+            self.on_operator_updated
+        )
+        self.operator_management_page.operator_deleted.connect(
+            self.on_operator_deleted
+        )
+
         pages = [
             self.dashboard,
             self.history_page,
             self.model_management_page,
-            self.model_configuration_page,
             self.mapping_page,
             self.sequence_page,
-            self.instrument_page
+            self.instrument_page,
+            self.operator_management_page,
         ]
 
         for page in pages:
@@ -301,6 +315,17 @@ class MainWindow(QMainWindow):
             if worker.isRunning():
                 return True
 
+        if getattr(engine, "active_power_supply_id", None) is not None:
+            return True
+
+        power_supply_worker = getattr(
+            engine,
+            "pcr500m_power_supply_worker",
+            None
+        )
+        if power_supply_worker is not None:
+            return True
+
         return False
 
     def create_nav_button(
@@ -342,6 +367,17 @@ class MainWindow(QMainWindow):
 
             return
 
+        if (
+            index not in (0, 1)
+            and self.operator.get("role") != "admin"
+        ):
+            QMessageBox.warning(
+                self,
+                "Admin Required",
+                "Halaman konfigurasi hanya dapat diakses oleh admin."
+            )
+            return
+
         self.stack.setCurrentIndex(index)
 
         if index == 1:
@@ -351,31 +387,44 @@ class MainWindow(QMainWindow):
             self.model_management_page.refresh_models()
         
         if index == 3:
-            self.model_configuration_page.refresh_model_list()
-
-        if index == 4:
             self.mapping_page.refresh_models()
 
-        if index == 5:
+        if index == 4:
             self.sequence_page.refresh_model_list()
 
+        if index == 5:
+            self.instrument_page.refresh_instrument_list()
+
         if index == 6:
-            self.instrument_page.refresh_model_list()
+            self.operator_management_page.refresh_operators()
 
         titles = [
             "Test Execution",
             "Test History",
             "Model Management",
-            "Model Configuration",
             "Serial Mapping Configuration",
             "Sequence Configuration",
-            "Instrument Configuration"
+            "Instrument Configuration",
+            "Operator Management",
         ]
         
         self.page_heading.setText(titles[index])
 
         for i, button in enumerate(self.nav_buttons):
             button.setChecked(i == index)
+
+    def apply_role_permissions(self):
+
+        is_admin = (
+            self.operator is not None
+            and self.operator.get("role") == "admin"
+        )
+
+        for index, button in enumerate(self.nav_buttons):
+            button.setVisible(is_admin or index < 2)
+
+        if self.configuration_caption is not None:
+            self.configuration_caption.setVisible(is_admin)
 
     def show_operator_login(self):
 
@@ -384,14 +433,19 @@ class MainWindow(QMainWindow):
         if dialog.exec():
             self.operator = dialog.operator
 
+            self.apply_role_permissions()
+
             self.dashboard.set_operator(
                 self.operator
             )
 
             self.operator_side_label.setText(
                 f'Operator: {self.operator["name"]}\n'
-                f'ID: {self.operator["id"]}'
+                f'ID: {self.operator["id"]}\n'
+                f'Role: {self.operator["role"].title()}'
             )
+
+            self.navigate(0)
 
             QTimer.singleShot(
                 0,
@@ -402,11 +456,46 @@ class MainWindow(QMainWindow):
 
             self.close()
 
+    def on_operator_updated(self, previous, updated):
+
+        if (
+            self.operator is None
+            or self.operator.get("id") != previous.get("id")
+        ):
+            return
+
+        self.operator = updated
+        self.dashboard.set_operator(self.operator)
+        self.operator_side_label.setText(
+            f'Operator: {self.operator["name"]}\n'
+            f'ID: {self.operator["id"]}\n'
+            f'Role: {self.operator["role"].title()}'
+        )
+        self.apply_role_permissions()
+
+        if self.operator["role"] != "admin":
+            self.navigate(0)
+
+    def on_operator_deleted(self, deleted):
+
+        if (
+            self.operator is None
+            or self.operator.get("id") != deleted.get("id")
+        ):
+            return
+
+        self.operator = None
+        self.operator_side_label.setText(
+            "Operator: Not logged in"
+        )
+        self.apply_role_permissions()
+        self.show_operator_login()
+
     def logout(self):
 
         engine = self.dashboard.engine
 
-        if engine and engine.is_running:
+        if engine and self.is_workflow_active():
 
             QMessageBox.warning(
                 self,
@@ -432,3 +521,34 @@ class MainWindow(QMainWindow):
             )
 
             self.show_operator_login()
+
+    def _close_after_workflow_stop(self):
+        if self._close_after_workflow:
+            QTimer.singleShot(0, self.close)
+
+    def closeEvent(self, event):
+        engine = self.dashboard.engine
+        if self._close_after_workflow and (
+            engine is None
+            or (
+                engine.pcr500m_power_supply_worker is None
+                and not engine.is_running
+            )
+        ):
+            event.accept()
+            return
+
+        if engine and (
+            engine.is_running
+            or engine.pcr500m_power_supply_worker is not None
+            or engine.active_power_supply_id is not None
+        ):
+            self._close_after_workflow = True
+            event.ignore()
+            if engine.is_running:
+                self.dashboard.abort_sequence()
+            else:
+                engine.stop()
+            return
+
+        event.accept()

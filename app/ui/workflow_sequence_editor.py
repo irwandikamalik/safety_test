@@ -1,5 +1,6 @@
 import copy
 import json
+import math
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -23,6 +24,13 @@ from PySide6.QtWidgets import (
 )
 
 from app.core.step_registry import StepRegistry
+from app.core.instrument_profiles import (
+    AC_SUPPLY_FIELDS,
+    AC_VOLT_TEST_FIELDS,
+    JUDGMENT_TYPES,
+    MEASUREMENT_STEP_FIELDS,
+    TEST_FUNCTION_SCHEMAS,
+)
 from app.core.validators.schemas import matches_expected_type
 from app.core.workflow_validator import WorkflowValidator
 
@@ -30,6 +38,16 @@ from app.core.workflow_validator import WorkflowValidator
 class WorkflowSequenceEditor(QWidget):
 
     sequence_changed = Signal(dict)
+
+    STEP_TYPE_LABELS = {
+        "instrument_test": "TOS9302 Safety Test",
+        "instrument_measurement": "WT310E Measurement",
+        "ac_volt_confirmation": (
+            "PCR500M AC Supply + WT310E Measurement"
+        ),
+        "pcr500m_power_supply": "PCR500M Power Supply ON",
+        "pcr500m_power_supply_off": "PCR500M Power Supply OFF",
+    }
 
     def __init__(self, parent=None):
 
@@ -47,9 +65,44 @@ class WorkflowSequenceEditor(QWidget):
 
         self._loading = False
         self.parameter_widgets = {}
+        self.instrument_mapping = {}
+        self.instrument_catalog = {}
+        self._specialized_widgets = {}
 
         self.build_ui()
         self.refresh_step_list()
+
+    def set_instrument_context(
+        self,
+        model_instruments,
+        instrument_catalog,
+    ):
+        if not isinstance(model_instruments, dict):
+            raise ValueError("Model instruments configuration must be an object.")
+        if not isinstance(instrument_catalog, dict):
+            raise ValueError("Instrument catalog must be an object.")
+
+        model_mapping = model_instruments.get("instruments")
+        catalog_mapping = instrument_catalog.get("instruments")
+        if not isinstance(model_mapping, dict):
+            raise ValueError("Model instruments must contain an instruments object.")
+        if not isinstance(catalog_mapping, dict):
+            raise ValueError("Instrument catalog must contain an instruments object.")
+
+        self.instrument_mapping = model_mapping
+        self.instrument_catalog = catalog_mapping
+
+        self._refresh_selected_step_form()
+
+    def clear_instrument_context(self):
+        self.instrument_mapping = {}
+        self.instrument_catalog = {}
+        self._refresh_selected_step_form()
+
+    def _refresh_selected_step_form(self):
+        row = self.step_list.currentRow()
+        if 0 <= row < len(self._sequence["steps"]):
+            self.build_parameter_form(self._sequence["steps"][row])
 
     # ==================================================
     # UI
@@ -177,7 +230,10 @@ class WorkflowSequenceEditor(QWidget):
 
         for step_type in self.registry.available_types():
             self.step_type_combo.addItem(
-                step_type,
+                self.STEP_TYPE_LABELS.get(
+                    step_type,
+                    step_type.replace("_", " ").title(),
+                ),
                 step_type
             )
 
@@ -519,6 +575,7 @@ class WorkflowSequenceEditor(QWidget):
                 widget.deleteLater()
 
         self.parameter_widgets.clear()
+        self._specialized_widgets = {}
 
     def create_parameter_widget(
         self,
@@ -562,6 +619,578 @@ class WorkflowSequenceEditor(QWidget):
 
         return widget
 
+    def _catalog_entry_for_model_instrument(self, instrument_id):
+        if not isinstance(instrument_id, str):
+            return None
+
+        model_configuration = self.instrument_mapping.get(instrument_id)
+        if not isinstance(model_configuration, dict):
+            return None
+
+        catalog_id = model_configuration.get("catalog_id")
+        catalog_entry = self.instrument_catalog.get(catalog_id)
+        return catalog_entry if isinstance(catalog_entry, dict) else None
+
+    def _instrument_options(self, capability):
+        options = []
+        for instrument_id, _ in self.instrument_mapping.items():
+            catalog_entry = self._catalog_entry_for_model_instrument(
+                instrument_id
+            )
+            if catalog_entry is None:
+                continue
+
+            functions = catalog_entry.get("supported_functions", [])
+            if not isinstance(functions, list):
+                functions = []
+
+            measurements = catalog_entry.get("measurements")
+            has_measurements = (
+                isinstance(measurements, dict) and bool(measurements)
+            ) or (
+                isinstance(measurements, list) and bool(measurements)
+            )
+
+            if capability == "test":
+                supported = any(
+                    function in TEST_FUNCTION_SCHEMAS
+                    for function in functions
+                )
+            elif capability == "measurement":
+                supported = has_measurements
+            elif capability == "ac_supply":
+                supported = "ac_supply_configuration" in functions
+            else:
+                supported = False
+
+            if supported:
+                name = catalog_entry.get("name", instrument_id)
+                options.append((instrument_id, str(name)))
+
+        return options
+
+    def _function_options(self, instrument_id):
+        catalog_entry = self._catalog_entry_for_model_instrument(
+            instrument_id
+        )
+        if catalog_entry is None:
+            return []
+
+        functions = catalog_entry.get("supported_functions", [])
+        if not isinstance(functions, list):
+            return []
+
+        return [
+            (function, TEST_FUNCTION_SCHEMAS[function]["label"])
+            for function in functions
+            if function in TEST_FUNCTION_SCHEMAS
+        ]
+
+    def _measurement_options(self, instrument_id):
+        catalog_entry = self._catalog_entry_for_model_instrument(
+            instrument_id
+        )
+        if catalog_entry is None:
+            return []
+
+        measurements = catalog_entry.get("measurements")
+        if isinstance(measurements, dict):
+            return [
+                (measurement_id, str(definition.get("name", measurement_id)))
+                for measurement_id, definition in measurements.items()
+                if isinstance(definition, dict)
+            ]
+        if isinstance(measurements, list):
+            return [
+                (measurement_id, str(measurement_id))
+                for measurement_id in measurements
+                if isinstance(measurement_id, str)
+            ]
+        return []
+
+    def _add_choice_field(self, label, options, selected):
+        combo = QComboBox()
+        combo.addItem("Select...", None)
+        for value, display in options:
+            combo.addItem(display, value)
+
+        selected_index = combo.findData(selected)
+        if selected_index >= 0:
+            combo.setCurrentIndex(selected_index)
+
+        self.parameter_form.addRow(label, combo)
+        return combo
+
+    @staticmethod
+    def _add_numeric_field(form, label, value=None, integer=False):
+        if integer:
+            widget = QSpinBox()
+            widget.setRange(1, 999999)
+            try:
+                spin_value = int(value) if value is not None else 1
+            except (TypeError, ValueError, OverflowError):
+                spin_value = 1
+            widget.setValue(max(1, spin_value))
+        else:
+            widget = QLineEdit()
+            if value is not None:
+                widget.setText(str(value))
+        form.addRow(label, widget)
+        return widget
+
+    def _add_profile_fields(self, form, schema, values, controls):
+        for key, definition in schema.items():
+            label, expected_type = definition
+            value = values.get(key)
+
+            if expected_type is str:
+                widget = QComboBox()
+                for choice, choice_label in JUDGMENT_TYPES.items():
+                    widget.addItem(choice_label, choice)
+                selected_index = widget.findData(value)
+                if selected_index >= 0:
+                    widget.setCurrentIndex(selected_index)
+            else:
+                widget = QLineEdit()
+                if value is not None:
+                    widget.setText(str(value))
+
+            form.addRow(label, widget)
+            controls[key] = {
+                "widget": widget,
+                "type": expected_type,
+                "optional": False,
+            }
+
+    def _add_optional_profile_fields(
+        self,
+        form,
+        schema,
+        values,
+        controls,
+    ):
+        for key, definition in schema.items():
+            label, expected_type = definition
+            value = values.get(key)
+
+            widget = QLineEdit()
+            if value is not None:
+                widget.setText(str(value))
+
+            include = QCheckBox("Set")
+            include.setChecked(key in values)
+            widget.setEnabled(include.isChecked())
+            include.toggled.connect(widget.setEnabled)
+
+            row = QWidget()
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            row_layout.addWidget(include)
+            row_layout.addWidget(widget)
+            form.addRow(label, row)
+
+            controls[key] = {
+                "widget": widget,
+                "type": expected_type,
+                "optional": True,
+                "include": include,
+            }
+
+    def _build_instrument_test_form(self, parameters):
+        instrument_options = self._instrument_options("test")
+        instrument_combo = self._add_choice_field(
+            "Instrument",
+            instrument_options,
+            parameters.get("instrument"),
+        )
+
+        function_options = self._function_options(
+            instrument_combo.currentData()
+        )
+        function_combo = self._add_choice_field(
+            "Test Function",
+            function_options,
+            parameters.get("function"),
+        )
+
+        self._specialized_widgets = {
+            "step_type": "instrument_test",
+            "instrument": instrument_combo,
+            "function": function_combo,
+        }
+        self._build_test_parameter_group(
+            function_combo.currentData(),
+            parameters.get("test_parameters", {}),
+        )
+
+        instrument_combo.currentIndexChanged.connect(
+            self._on_test_instrument_changed
+        )
+        function_combo.currentIndexChanged.connect(
+            self._on_test_function_changed
+        )
+
+    def _build_test_parameter_group(self, function, values):
+        schema = TEST_FUNCTION_SCHEMAS.get(function)
+        if schema is None:
+            self.parameter_form.addRow(
+                QLabel("Select a supported TOS9302 test function.")
+            )
+            self._specialized_widgets["test_parameters"] = {}
+            return
+
+        group = QGroupBox(schema["label"])
+        form = QFormLayout(group)
+        controls = {}
+        self._add_profile_fields(
+            form,
+            schema["required"],
+            values if isinstance(values, dict) else {},
+            controls,
+        )
+        self._add_optional_profile_fields(
+            form,
+            schema["optional"],
+            values if isinstance(values, dict) else {},
+            controls,
+        )
+        self.parameter_form.addRow(group)
+        self._specialized_widgets["test_parameters"] = controls
+
+    def _on_test_instrument_changed(self, index):
+        if index < 0:
+            return
+
+        row = self.step_list.currentRow()
+        if row < 0:
+            return
+
+        step = self._sequence["steps"][row]
+        parameters = step.setdefault("parameters", {})
+        previous_default_name = self._default_step_name(
+            "instrument_test", parameters
+        )
+        update_name = step.get("name") == previous_default_name
+
+        instrument_id = self._specialized_widgets[
+            "instrument"
+        ].currentData()
+        options = self._function_options(instrument_id)
+        selected_function = parameters.get("function")
+        supported_functions = [value for value, _ in options]
+        if selected_function not in supported_functions:
+            selected_function = (
+                supported_functions[0] if supported_functions else None
+            )
+
+        parameters["instrument"] = instrument_id or ""
+        parameters["function"] = selected_function or ""
+        parameters["test_parameters"] = {}
+        if update_name:
+            step["name"] = self._default_step_name(
+                "instrument_test", parameters
+            )
+            self._update_step_list_item(row)
+        self.build_parameter_form(step)
+        self.emit_sequence_changed()
+
+    def _on_ac_volt_supply_changed(self, index):
+        if index < 0:
+            return
+
+        row = self.step_list.currentRow()
+        if row < 0:
+            return
+
+        step = self._sequence["steps"][row]
+        parameters = step.setdefault("parameters", {})
+        previous_default_name = self._default_step_name(
+            "ac_volt_confirmation", parameters
+        )
+        update_name = step.get("name") == previous_default_name
+        parameters["power_supply"] = self._specialized_widgets[
+            "power_supply"
+        ].currentData() or ""
+        if update_name:
+            step["name"] = self._default_step_name(
+                "ac_volt_confirmation", parameters
+            )
+            self._update_step_list_item(row)
+        self.emit_sequence_changed()
+
+    def _on_test_function_changed(self, index):
+        if index < 0:
+            return
+
+        row = self.step_list.currentRow()
+        if row < 0:
+            return
+
+        step = self._sequence["steps"][row]
+        parameters = step.setdefault("parameters", {})
+        previous_default_name = self._default_step_name(
+            "instrument_test", parameters
+        )
+        update_name = step.get("name") == previous_default_name
+
+        function = self._specialized_widgets["function"].currentData()
+        parameters["function"] = function or ""
+        parameters["test_parameters"] = {}
+        if update_name:
+            step["name"] = self._default_step_name(
+                "instrument_test", parameters
+            )
+            self._update_step_list_item(row)
+        self.build_parameter_form(step)
+        self.emit_sequence_changed()
+
+    def _build_instrument_measurement_form(self, parameters):
+        options = self._instrument_options("measurement")
+        instrument_combo = self._add_choice_field(
+            "Instrument",
+            options,
+            parameters.get("instrument"),
+        )
+        self._specialized_widgets = {
+            "step_type": "instrument_measurement",
+            "instrument": instrument_combo,
+        }
+
+        fields = {}
+        for key, (label, _) in MEASUREMENT_STEP_FIELDS.items():
+            fields[key] = self._add_numeric_field(
+                self.parameter_form,
+                label,
+                parameters.get(key, 5 if key == "duration_s" else 1),
+            )
+        fields["element"] = self._add_numeric_field(
+            self.parameter_form,
+            "Element",
+            parameters.get("element", 1),
+            integer=True,
+        )
+        self._specialized_widgets["measurement_fields"] = fields
+        self._add_measurement_checkboxes(
+            instrument_combo.currentData(),
+            parameters.get("measurements", []),
+        )
+        instrument_combo.currentIndexChanged.connect(
+            self._on_measurement_instrument_changed
+        )
+
+    def _add_measurement_checkboxes(self, instrument_id, selected):
+        group = QGroupBox("Measurements to perform")
+        layout = QVBoxLayout(group)
+        controls = {}
+        selected_ids = set(selected) if isinstance(selected, list) else set()
+        for measurement_id, label in self._measurement_options(instrument_id):
+            checkbox = QCheckBox(label)
+            checkbox.setChecked(measurement_id in selected_ids)
+            layout.addWidget(checkbox)
+            controls[measurement_id] = checkbox
+
+        if not controls:
+            layout.addWidget(QLabel("No measurements are available."))
+
+        self.parameter_form.addRow(group)
+        self._specialized_widgets["measurements"] = controls
+
+    def _on_measurement_instrument_changed(self, index):
+        if index < 0:
+            return
+
+        row = self.step_list.currentRow()
+        if row < 0:
+            return
+
+        step = self._sequence["steps"][row]
+        parameters = step.setdefault("parameters", {})
+        previous_default_name = self._default_step_name(
+            "instrument_measurement", parameters
+        )
+        update_name = step.get("name") == previous_default_name
+        parameters["instrument"] = self._specialized_widgets[
+            "instrument"
+        ].currentData() or ""
+        parameters["measurements"] = []
+        if update_name:
+            step["name"] = self._default_step_name(
+                "instrument_measurement", parameters
+            )
+            self._update_step_list_item(row)
+        self.build_parameter_form(step)
+        self.emit_sequence_changed()
+
+    def _build_ac_volt_confirmation_form(self, parameters):
+        supply_combo = self._add_choice_field(
+            "AC Power Supply",
+            self._instrument_options("ac_supply"),
+            parameters.get("power_supply"),
+        )
+        meter_combo = self._add_choice_field(
+            "Power Meter",
+            self._instrument_options("measurement"),
+            parameters.get("power_meter"),
+        )
+        self._specialized_widgets = {
+            "step_type": "ac_volt_confirmation",
+            "power_supply": supply_combo,
+            "power_meter": meter_combo,
+        }
+
+        element = self._add_numeric_field(
+            self.parameter_form,
+            "WT310E Element",
+            parameters.get("element", 1),
+            integer=True,
+        )
+        self._specialized_widgets["element"] = element
+        self._add_measurement_checkboxes(
+            meter_combo.currentData(),
+            parameters.get("measurements", []),
+        )
+
+        test_parameters = parameters.get("test_parameters", {})
+        if not isinstance(test_parameters, dict):
+            test_parameters = {}
+
+        supply_group = QGroupBox("PCR500M Output Configuration")
+        supply_form = QFormLayout(supply_group)
+        supply_controls = {}
+        supply_values = test_parameters.get("power_supply", {})
+        if not isinstance(supply_values, dict):
+            supply_values = {}
+        self._add_profile_fields(
+            supply_form,
+            AC_SUPPLY_FIELDS,
+            supply_values,
+            supply_controls,
+        )
+        self.parameter_form.addRow(supply_group)
+        self._specialized_widgets["supply_parameters"] = supply_controls
+
+        evaluation_group = QGroupBox("WT310E Voltage Evaluation")
+        evaluation_form = QFormLayout(evaluation_group)
+        evaluation_controls = {}
+        self._add_profile_fields(
+            evaluation_form,
+            AC_VOLT_TEST_FIELDS,
+            test_parameters,
+            evaluation_controls,
+        )
+        self.parameter_form.addRow(evaluation_group)
+        self._specialized_widgets[
+            "evaluation_parameters"
+        ] = evaluation_controls
+
+        meter_combo.currentIndexChanged.connect(
+            self._on_ac_volt_meter_changed
+        )
+        supply_combo.currentIndexChanged.connect(
+            self._on_ac_volt_supply_changed
+        )
+
+    def _build_pcr500m_power_supply_form(self, parameters):
+        supply_combo = self._add_choice_field(
+            "PCR500M Power Supply",
+            self._instrument_options("ac_supply"),
+            parameters.get("power_supply"),
+        )
+        self._specialized_widgets = {
+            "step_type": "pcr500m_power_supply",
+            "power_supply": supply_combo,
+        }
+
+        test_parameters = parameters.get("test_parameters", {})
+        if not isinstance(test_parameters, dict):
+            test_parameters = {}
+        supply_values = test_parameters.get("power_supply", {})
+        if not isinstance(supply_values, dict):
+            supply_values = {}
+
+        supply_group = QGroupBox(
+            "PCR500M AC Output (remains ON until its OFF step)"
+        )
+        supply_form = QFormLayout(supply_group)
+        supply_controls = {}
+        self._add_profile_fields(
+            supply_form,
+            AC_SUPPLY_FIELDS,
+            supply_values,
+            supply_controls,
+        )
+        self.parameter_form.addRow(supply_group)
+        self._specialized_widgets["supply_parameters"] = supply_controls
+        supply_combo.currentIndexChanged.connect(
+            self._on_pcr500m_power_supply_instrument_changed
+        )
+
+    def _build_pcr500m_power_supply_off_form(self, parameters):
+        supply_combo = self._add_choice_field(
+            "PCR500M Power Supply",
+            self._instrument_options("ac_supply"),
+            parameters.get("power_supply"),
+        )
+        self._specialized_widgets = {
+            "step_type": "pcr500m_power_supply_off",
+            "power_supply": supply_combo,
+        }
+        supply_combo.currentIndexChanged.connect(
+            self._on_pcr500m_power_supply_instrument_changed
+        )
+
+    def _on_pcr500m_power_supply_instrument_changed(self, index):
+        if index < 0:
+            return
+
+        row = self.step_list.currentRow()
+        if row < 0:
+            return
+
+        step = self._sequence["steps"][row]
+        step_type = step.get("type")
+        parameters = step.setdefault("parameters", {})
+        previous_default_name = self._default_step_name(
+            step_type, parameters
+        )
+        update_name = step.get("name") == previous_default_name
+        parameters["power_supply"] = (
+            self._specialized_widgets["power_supply"].currentData() or ""
+        )
+        if update_name:
+            step["name"] = self._default_step_name(
+                step_type, parameters
+            )
+            self._update_step_list_item(row)
+        self.build_parameter_form(step)
+        self.emit_sequence_changed()
+
+    def _on_ac_volt_meter_changed(self, index):
+        if index < 0:
+            return
+
+        row = self.step_list.currentRow()
+        if row < 0:
+            return
+
+        step = self._sequence["steps"][row]
+        parameters = step.setdefault("parameters", {})
+        previous_default_name = self._default_step_name(
+            "ac_volt_confirmation", parameters
+        )
+        update_name = step.get("name") == previous_default_name
+        parameters["power_meter"] = self._specialized_widgets[
+            "power_meter"
+        ].currentData() or ""
+        parameters["measurements"] = []
+        if update_name:
+            step["name"] = self._default_step_name(
+                "ac_volt_confirmation", parameters
+            )
+            self._update_step_list_item(row)
+        self.build_parameter_form(step)
+        self.emit_sequence_changed()
+
     def build_parameter_form(self, step):
 
         self.clear_parameter_form()
@@ -589,6 +1218,24 @@ class WorkflowSequenceEditor(QWidget):
         )
 
         self.parameter_widgets = {}
+        self._specialized_widgets = {}
+
+        specialized_builders = {
+            "instrument_test": self._build_instrument_test_form,
+            "instrument_measurement": self._build_instrument_measurement_form,
+            "ac_volt_confirmation": self._build_ac_volt_confirmation_form,
+            "pcr500m_power_supply": (
+                self._build_pcr500m_power_supply_form
+            ),
+            "pcr500m_power_supply_off": (
+                self._build_pcr500m_power_supply_off_form
+            ),
+        }
+        builder = specialized_builders.get(step_type)
+        if builder is not None:
+            builder(parameters)
+            self.apply_parameters_button.setEnabled(True)
+            return
 
         for section in ("required", "optional"):
 
@@ -757,26 +1404,110 @@ class WorkflowSequenceEditor(QWidget):
         updated_parameters = copy.deepcopy(parameters)
 
         try:
-
-            for key, field in self.parameter_widgets.items():
-
-                if field["optional"]:
-
-                    include_checkbox = field[
-                        "include_checkbox"
-                    ]
-
-                    if not include_checkbox.isChecked():
-
-                        updated_parameters.pop(key, None)
-                        continue
-
-                value = self.read_parameter_widget(
-                    field["widget"],
-                    field["type"]
+            step_type = step.get("type")
+            if step_type == "instrument_test":
+                updated_parameters["instrument"] = self._selected_choice(
+                    "instrument", "Instrument"
+                )
+                updated_parameters["function"] = self._selected_choice(
+                    "function", "Test function"
+                )
+                updated_parameters["test_parameters"] = (
+                    self._read_profile_controls(
+                        self._specialized_widgets["test_parameters"],
+                        parameters.get("test_parameters", {}),
+                    )
+                )
+            elif step_type == "instrument_measurement":
+                updated_parameters["instrument"] = self._selected_choice(
+                    "instrument", "Instrument"
+                )
+                updated_parameters["measurements"] = (
+                    self._selected_measurements()
+                )
+                for key, widget in self._specialized_widgets[
+                    "measurement_fields"
+                ].items():
+                    if key == "element":
+                        updated_parameters[key] = widget.value()
+                    else:
+                        updated_parameters[key] = self._read_number(
+                            widget, key
+                        )
+            elif step_type == "ac_volt_confirmation":
+                updated_parameters["power_supply"] = self._selected_choice(
+                    "power_supply", "AC power supply"
+                )
+                updated_parameters["power_meter"] = self._selected_choice(
+                    "power_meter", "Power meter"
+                )
+                updated_parameters["measurements"] = (
+                    self._selected_measurements()
+                )
+                updated_parameters["element"] = (
+                    self._specialized_widgets["element"].value()
                 )
 
-                updated_parameters[key] = value
+                test_parameters = copy.deepcopy(
+                    parameters.get("test_parameters", {})
+                )
+                if not isinstance(test_parameters, dict):
+                    test_parameters = {}
+                test_parameters["power_supply"] = (
+                    self._read_profile_controls(
+                        self._specialized_widgets["supply_parameters"],
+                        test_parameters.get("power_supply", {}),
+                    )
+                )
+                test_parameters.update(
+                    self._read_profile_controls(
+                        self._specialized_widgets[
+                            "evaluation_parameters"
+                        ],
+                        test_parameters,
+                    )
+                )
+                updated_parameters["test_parameters"] = test_parameters
+            elif step_type == "pcr500m_power_supply":
+                updated_parameters["power_supply"] = self._selected_choice(
+                    "power_supply", "PCR500M power supply"
+                )
+                test_parameters = copy.deepcopy(
+                    parameters.get("test_parameters", {})
+                )
+                if not isinstance(test_parameters, dict):
+                    test_parameters = {}
+                test_parameters["power_supply"] = (
+                    self._read_profile_controls(
+                        self._specialized_widgets["supply_parameters"],
+                        test_parameters.get("power_supply", {}),
+                    )
+                )
+                updated_parameters["test_parameters"] = test_parameters
+            elif step_type == "pcr500m_power_supply_off":
+                updated_parameters["power_supply"] = self._selected_choice(
+                    "power_supply", "PCR500M power supply"
+                )
+            else:
+                for key, field in self.parameter_widgets.items():
+
+                    if field["optional"]:
+
+                        include_checkbox = field[
+                            "include_checkbox"
+                        ]
+
+                        if not include_checkbox.isChecked():
+
+                            updated_parameters.pop(key, None)
+                            continue
+
+                    value = self.read_parameter_widget(
+                        field["widget"],
+                        field["type"]
+                    )
+
+                    updated_parameters[key] = value
 
             step["parameters"] = updated_parameters
 
@@ -795,6 +1526,55 @@ class WorkflowSequenceEditor(QWidget):
             return
 
         self.emit_sequence_changed()
+
+    def _selected_choice(self, key, label):
+        value = self._specialized_widgets[key].currentData()
+        if not isinstance(value, str) or not value:
+            raise ValueError(f"{label} must be selected.")
+        return value
+
+    def _selected_measurements(self):
+        controls = self._specialized_widgets.get("measurements", {})
+        selected = [
+            measurement_id
+            for measurement_id, checkbox in controls.items()
+            if checkbox.isChecked()
+        ]
+        if not selected:
+            raise ValueError("Select at least one measurement.")
+        return selected
+
+    @staticmethod
+    def _read_number(widget, label):
+        content = widget.text().strip()
+        if not content:
+            raise ValueError(f"{label} is required.")
+        value = float(content)
+        if not math.isfinite(value):
+            raise ValueError(f"{label} must be a finite number.")
+        return value
+
+    def _read_profile_controls(self, controls, existing_values):
+        values = (
+            copy.deepcopy(existing_values)
+            if isinstance(existing_values, dict)
+            else {}
+        )
+        for key, field in controls.items():
+            if field["optional"] and not field["include"].isChecked():
+                values.pop(key, None)
+                continue
+
+            widget = field["widget"]
+            if field["type"] is str:
+                value = widget.currentData()
+                if not isinstance(value, str) or not value:
+                    raise ValueError(f"{key} must be selected.")
+            else:
+                value = self._read_number(widget, key)
+            values[key] = value
+
+        return values
 
 
     def validate_selected_step_parameters(self):
@@ -1046,6 +1826,129 @@ class WorkflowSequenceEditor(QWidget):
 
         return parameters
 
+    def _prepare_instrument_step(self, step_type, parameters):
+        if step_type == "instrument_test":
+            options = self._instrument_options("test")
+            if options:
+                instrument_id = options[0][0]
+                functions = self._function_options(instrument_id)
+                parameters.update({
+                    "instrument": instrument_id,
+                    "function": functions[0][0] if functions else "",
+                    "test_parameters": {},
+                })
+        elif step_type == "instrument_measurement":
+            options = self._instrument_options("measurement")
+            if options:
+                parameters.update({
+                    "instrument": options[0][0],
+                    "measurements": [],
+                    "duration_s": 5,
+                    "sample_interval_s": 1,
+                    "element": 1,
+                })
+        elif step_type == "ac_volt_confirmation":
+            supplies = self._instrument_options("ac_supply")
+            meters = self._instrument_options("measurement")
+            parameters.update({
+                "power_supply": supplies[0][0] if supplies else "",
+                "power_meter": meters[0][0] if meters else "",
+                "measurements": [],
+                "element": 1,
+                "test_parameters": {
+                    "power_supply": {},
+                },
+            })
+        elif step_type in (
+            "pcr500m_power_supply",
+            "pcr500m_power_supply_off",
+        ):
+            supplies = self._instrument_options("ac_supply")
+            parameters["power_supply"] = (
+                supplies[0][0] if supplies else ""
+            )
+            if step_type == "pcr500m_power_supply":
+                parameters["test_parameters"] = {
+                    "power_supply": {
+                        "voltage_range_V": 270,
+                        "output_voltage_V": 230,
+                        "frequency_Hz": 50,
+                    },
+                }
+
+    def _default_step_name(self, step_type, parameters):
+        if step_type == "instrument_test":
+            instrument_id = parameters.get("instrument")
+            entry = self._catalog_entry_for_model_instrument(instrument_id)
+            instrument_name = (
+                entry.get("name", instrument_id)
+                if entry is not None
+                else "Instrument"
+            )
+            function = parameters.get("function")
+            function_label = TEST_FUNCTION_SCHEMAS.get(
+                function, {}
+            ).get("label", function)
+            return f"{instrument_name} - {function_label}"
+
+        if step_type == "instrument_measurement":
+            instrument_id = parameters.get("instrument")
+            entry = self._catalog_entry_for_model_instrument(instrument_id)
+            instrument_name = (
+                entry.get("name", instrument_id)
+                if entry is not None
+                else "Instrument"
+            )
+            return f"{instrument_name} Measurement"
+
+        if step_type == "ac_volt_confirmation":
+            supply_id = parameters.get("power_supply")
+            meter_id = parameters.get("power_meter")
+            supply = self._catalog_entry_for_model_instrument(supply_id)
+            meter = self._catalog_entry_for_model_instrument(meter_id)
+            supply_name = (
+                supply.get("name", supply_id)
+                if supply is not None
+                else "AC Power Supply"
+            )
+            meter_name = (
+                meter.get("name", meter_id)
+                if meter is not None
+                else "Power Meter"
+            )
+            return f"{supply_name} + {meter_name} AC Volt Confirmation"
+
+        if step_type in (
+            "pcr500m_power_supply",
+            "pcr500m_power_supply_off",
+        ):
+            supply_id = parameters.get("power_supply")
+            supply = self._catalog_entry_for_model_instrument(supply_id)
+            supply_name = (
+                supply.get("name", supply_id)
+                if supply is not None
+                else "PCR500M Power Supply"
+            )
+            action = "ON" if step_type == "pcr500m_power_supply" else "OFF"
+            return f"{supply_name} Output {action}"
+
+        return step_type.replace("_", " ").title()
+
+    def _update_step_list_item(self, row):
+        if not 0 <= row < len(self._sequence["steps"]):
+            return
+
+        step = self._sequence["steps"][row]
+        enabled = step.get("enabled", True)
+        status = "" if enabled else " [Disabled]"
+        item = self.step_list.item(row)
+        if item is None:
+            return
+        item.setText(
+            f"{row + 1:02d}. {step.get('name', step.get('type', 'Step'))} "
+            f"({step.get('type', 'unknown')}){status}"
+        )
+
     def generate_step_id(self):
 
         existing_ids = {
@@ -1071,19 +1974,15 @@ class WorkflowSequenceEditor(QWidget):
         if not self.registry.is_registered(step_type):
             return
 
-        step_name = step_type.replace(
-            "_",
-            " "
-        ).title()
+        parameters = self.create_default_parameters(step_type)
+        self._prepare_instrument_step(step_type, parameters)
 
         step = {
             "id": self.generate_step_id(),
             "type": step_type,
-            "name": step_name,
+            "name": self._default_step_name(step_type, parameters),
             "enabled": True,
-            "parameters": self.create_default_parameters(
-                step_type
-            ),
+            "parameters": parameters,
         }
 
         self._sequence["steps"].append(step)

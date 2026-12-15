@@ -22,15 +22,25 @@ def validate_instrument_configuration(
         if not isinstance(configuration, dict):
             errors.append(f"instruments.json: '{instrument_id}' must be an object.")
             continue
-        if not isinstance(configuration.get("enabled"), bool):
-            errors.append(f"instruments.json: '{instrument_id}' enabled must be boolean.")
-        if not isinstance(configuration.get("overrides", {}), dict):
+        catalog_id = configuration.get("catalog_id")
+        if not isinstance(catalog_id, str) or not catalog_id.strip():
             errors.append(
-                f"instruments.json: '{instrument_id}' overrides must be an object."
+                f"instruments.json: '{instrument_id}' catalog_id is required."
             )
 
     if not isinstance(catalog_mapping, dict):
         return
+
+    for instrument_id, configuration in model_mapping.items():
+        if not isinstance(configuration, dict):
+            continue
+        catalog_id = configuration.get("catalog_id")
+        if isinstance(catalog_id, str) and catalog_id.strip():
+            if not isinstance(catalog_mapping.get(catalog_id), dict):
+                errors.append(
+                    f"instruments.json: '{instrument_id}' references "
+                    f"unknown catalog instrument '{catalog_id}'."
+                )
 
     is_hardware = application.get("application_mode") == "HARDWARE"
     for catalog_id, configuration in catalog_mapping.items():
@@ -92,6 +102,19 @@ def validate_step_instruments(
             prefix,
             errors,
         )
+    elif step_type in (
+        "pcr500m_power_supply",
+        "pcr500m_power_supply_off",
+    ):
+        validate_instrument_reference(
+            parameters.get("power_supply"),
+            "function",
+            "ac_supply_configuration",
+            model_instruments,
+            instrument_catalog,
+            prefix,
+            errors,
+        )
 
 
 def validate_instrument_reference(
@@ -124,10 +147,6 @@ def validate_instrument_reference(
         )
         return
 
-    if model_instrument.get("enabled") is not True:
-        errors.append(f"{prefix}: instrument '{instrument_id}' is disabled for this model.")
-        return
-
     catalog_id = model_instrument.get("catalog_id")
     if not isinstance(catalog_id, str) or not catalog_id.strip():
         errors.append(f"{prefix}: catalog_id is missing for '{instrument_id}'.")
@@ -149,23 +168,18 @@ def validate_instrument_reference(
             f"{prefix}: connection configuration for '{catalog_id}' must be an object."
         )
 
-    overrides = model_instrument.get("overrides", {})
-    if not isinstance(overrides, dict):
-        errors.append(f"{prefix}: overrides for '{instrument_id}' must be an object.")
-        return
-
     if capability_type == "function":
         _validate_function_capability(
-            instrument_id, catalog_id, catalog_instrument, overrides, requested_capability, prefix, errors
+            catalog_id, catalog_instrument, requested_capability, prefix, errors
         )
     elif capability_type == "measurements":
         _validate_measurement_capability(
-            instrument_id, catalog_id, catalog_instrument, overrides, requested_capability, prefix, errors
+            catalog_id, catalog_instrument, requested_capability, prefix, errors
         )
 
 
 def _validate_function_capability(
-    instrument_id, catalog_id, catalog_instrument, overrides, requested, prefix, errors
+    catalog_id, catalog_instrument, requested, prefix, errors
 ):
     supported = catalog_instrument.get("supported_functions", [])
     if not isinstance(supported, list):
@@ -178,22 +192,10 @@ def _validate_function_capability(
         errors.append(
             f"{prefix}: function '{requested}' is not supported by '{catalog_id}'."
         )
-        return
-
-    selected = overrides.get("selected_functions")
-    if selected is not None:
-        if not isinstance(selected, list):
-            errors.append(
-                f"{prefix}: selected_functions for '{instrument_id}' must be a list."
-            )
-        elif requested not in selected:
-            errors.append(
-                f"{prefix}: function '{requested}' is not selected for '{instrument_id}'."
-            )
 
 
 def _validate_measurement_capability(
-    instrument_id, catalog_id, catalog_instrument, overrides, requested, prefix, errors
+    catalog_id, catalog_instrument, requested, prefix, errors
 ):
     if requested is None:
         return
@@ -217,16 +219,3 @@ def _validate_measurement_capability(
             errors.append(
                 f"{prefix}: measurement '{measurement}' is not supported by '{catalog_id}'."
             )
-
-    selected = overrides.get("selected_measurements")
-    if selected is not None:
-        if not isinstance(selected, list):
-            errors.append(
-                f"{prefix}: selected_measurements for '{instrument_id}' must be a list."
-            )
-            return
-        for measurement in requested_measurements:
-            if isinstance(measurement, str) and measurement not in selected:
-                errors.append(
-                    f"{prefix}: measurement '{measurement}' is not selected for '{instrument_id}'."
-                )

@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QTextEdit,
     QComboBox,
+    QCheckBox,
     QDialog,
     QDialogButtonBox,
     QTableWidget,
@@ -76,6 +77,26 @@ class ModelEditorDialog(QDialog):
 
         root.addWidget(form_group)
 
+        approval_group = QGroupBox("Hardware Approval")
+        approval_form = QFormLayout(approval_group)
+
+        self.configuration_status_selector = QComboBox()
+        self.configuration_status_selector.addItems(
+            ["DRAFT", "APPROVED", "REJECTED"]
+        )
+        self.hardware_approved_checkbox = QCheckBox(
+            "Hardware configuration approved"
+        )
+
+        approval_form.addRow(
+            "Configuration Status:",
+            self.configuration_status_selector,
+        )
+        approval_form.addRow(
+            "Hardware Approval:",
+            self.hardware_approved_checkbox,
+        )
+
         self.template_group = QGroupBox(
             "Configuration Template"
         )
@@ -90,6 +111,11 @@ class ModelEditorDialog(QDialog):
         )
 
         if self.model is None:
+
+            self.configuration_status_selector.setCurrentText("DRAFT")
+            self.hardware_approved_checkbox.setChecked(False)
+            self.configuration_status_selector.setEnabled(False)
+            self.hardware_approved_checkbox.setEnabled(False)
 
             for item in self.model_service.discover_models():
 
@@ -107,6 +133,8 @@ class ModelEditorDialog(QDialog):
 
         else:
 
+            root.addWidget(approval_group)
+
             self.model_id_input.setText(
                 self.model["model_id"]
             )
@@ -119,6 +147,20 @@ class ModelEditorDialog(QDialog):
 
             self.description_input.setPlainText(
                 self.model.get("description", "")
+            )
+
+            status = self.model.get("configuration_status", "DRAFT")
+            if status not in ("DRAFT", "APPROVED", "REJECTED"):
+                status = "DRAFT"
+            self.configuration_status_selector.setCurrentText(status)
+            self.hardware_approved_checkbox.setChecked(
+                self.model.get("hardware_approved", False) is True
+            )
+            self.configuration_status_selector.currentTextChanged.connect(
+                self._on_configuration_status_changed
+            )
+            self.hardware_approved_checkbox.toggled.connect(
+                self._on_hardware_approval_changed
             )
 
         buttons = QDialogButtonBox(
@@ -137,8 +179,20 @@ class ModelEditorDialog(QDialog):
             "model_id": self.model_id_input.text().strip().upper(),
             "model_name": self.model_name_input.text().strip(),
             "description": self.description_input.toPlainText().strip(),
-            "template_model_id": self.template_selector.currentData()
+            "template_model_id": self.template_selector.currentData(),
+            "configuration_status": self.configuration_status_selector.currentText(),
+            "hardware_approved": self.hardware_approved_checkbox.isChecked(),
         }
+
+    def _on_configuration_status_changed(self, status):
+        if status != "APPROVED":
+            self.hardware_approved_checkbox.setChecked(False)
+
+    def _on_hardware_approval_changed(self, approved):
+        if approved:
+            self.configuration_status_selector.setCurrentText("APPROVED")
+        elif self.configuration_status_selector.currentText() == "APPROVED":
+            self.configuration_status_selector.setCurrentText("DRAFT")
 
 
 class ModelManagementPage(QWidget):
@@ -556,7 +610,9 @@ class ModelManagementPage(QWidget):
                 model_id=model["model_id"],
                 model_name=values["model_name"],
                 description=values["description"],
-                enabled=model["enabled"]
+                enabled=model["enabled"],
+                configuration_status=values["configuration_status"],
+                hardware_approved=values["hardware_approved"],
             )
 
             QMessageBox.information(

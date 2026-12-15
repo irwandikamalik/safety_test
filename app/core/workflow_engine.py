@@ -13,6 +13,9 @@ from app.instruments.measurement_worker import MeasurementWorker
 from app.instruments.ac_volt_confirmation_worker import (
     ACVoltConfirmationWorker
 )
+from app.instruments.pcr500m_power_supply_worker import (
+    PCR500MPowerSupplyWorker,
+)
 
 from app.services.logging_service import LoggingService
 from app.storage.storage_manager import StorageManager
@@ -146,6 +149,9 @@ class WorkflowEngine(QObject):
 
         self.measurement_workers = []
         self.ac_volt_worker = None
+        self.pcr500m_power_supply_worker = None
+        self.active_power_supply_id = None
+        self.active_power_supply_parameters = None
         self._reset_runtime_state()
 
         self.timer = QTimer(self)
@@ -163,6 +169,10 @@ class WorkflowEngine(QObject):
         self.measurement_finalization_started = False
         self.ac_volt_abort_requested = False
         self.ac_volt_pending_error = None
+        self.pcr500m_power_supply_pending_result = None
+        self.pcr500m_power_supply_pending_error = None
+        self.pcr500m_power_supply_pending_finalization = None
+        self.pcr500m_power_supply_cleanup_retry_attempted = False
         self.stop_after_interaction = False
         self.result_saved = False
 
@@ -624,7 +634,8 @@ class WorkflowEngine(QObject):
             instrument_id=instrument_id,
             duration_s=duration_s,
             sample_interval_s=sample_interval_s,
-            measurement_ids=measurement_ids
+            measurement_ids=measurement_ids,
+            element=request.get("element", 1),
         )
 
         worker.workflow_step_id = self.current_configuration.get(
@@ -691,11 +702,11 @@ class WorkflowEngine(QObject):
                     "Test configuration has not been approved."
                 )
 
-        test_parameters = (
-            self.parameter_configuration
-            .get("test_parameters", {})
-            .get("ac_volt_confirmation", {})
-        )
+        test_parameters = parameters.get("test_parameters")
+        if not isinstance(test_parameters, dict) or not test_parameters:
+            raise ValueError(
+                "AC Volt test_parameters must be a non-empty object."
+            )
 
         power_supply_parameters = test_parameters.get(
             "power_supply",
@@ -703,11 +714,11 @@ class WorkflowEngine(QObject):
         )
 
         duration_s = float(
-            test_parameters.get("evaluation_duration_s", 10)
+            test_parameters["evaluation_duration_s"]
         )
 
         sample_interval_s = float(
-            test_parameters.get("sample_interval_s", 1)
+            test_parameters["sample_interval_s"]
         )
 
         voltage_min_V = float(
@@ -734,6 +745,7 @@ class WorkflowEngine(QObject):
             voltage_max_V=voltage_max_V,
             measurement_ids=measurement_ids,
             interactive_confirmation=interactive,
+            measurement_element=parameters.get("element", 1),
         )
 
         self.ac_volt_worker = worker
@@ -1003,6 +1015,317 @@ class WorkflowEngine(QObject):
             return
 
     # ==========================================
+    # PCR500M POWER SUPPLY
+    # ==========================================
+
+    def start_pcr500m_power_supply(
+        self,
+        parameters,
+        operator_approved=False,
+    ):
+        if not self.running or not self.waiting:
+            return
+        if self.pcr500m_power_supply_worker is not None:
+            self.fail("A PCR500M power-supply operation is already active.")
+            return
+        if operator_approved is not True:
+            self.fail(
+                "PCR500M output activation requires operator approval."
+            )
+            return
+        if (
+            self.application_mode == "HARDWARE"
+            and (
+                self.parameter_configuration.get(
+                    "configuration_status"
+                ) != "APPROVED"
+                or self.parameter_configuration.get(
+                    "hardware_approved"
+                ) is not True
+            )
+        ):
+            self.fail(
+                "Hardware PCR500M power-on is blocked because "
+                "the test configuration has not been approved."
+            )
+            return
+        if self.active_power_supply_id is not None:
+            self.fail(
+                f"PCR500M '{self.active_power_supply_id}' is already ON."
+            )
+            return
+
+        parameters = dict(parameters or {})
+        power_supply_id = parameters.get("power_supply")
+        test_parameters = parameters.get("test_parameters")
+        if (
+            not isinstance(power_supply_id, str)
+            or not power_supply_id.strip()
+            or not isinstance(test_parameters, dict)
+        ):
+            self.fail("PCR500M power-on parameters are invalid.")
+            return
+
+        power_supply_parameters = test_parameters.get("power_supply")
+        if not isinstance(power_supply_parameters, dict):
+            self.fail(
+                "PCR500M power_supply settings must be an object."
+            )
+            return
+
+        self._start_pcr500m_power_supply_worker(
+            "on",
+            power_supply_id,
+            power_supply_parameters,
+        )
+
+    def stop_pcr500m_power_supply(self, parameters):
+        if not self.running or not self.waiting:
+            return
+        if self.pcr500m_power_supply_worker is not None:
+            self.fail("A PCR500M power-supply operation is already active.")
+            return
+
+        parameters = dict(parameters or {})
+        power_supply_id = parameters.get("power_supply")
+        if (
+            not isinstance(power_supply_id, str)
+            or power_supply_id != self.active_power_supply_id
+        ):
+            self.fail(
+                "PCR500M power-off step does not match the active "
+                "power-supply instrument."
+            )
+            return
+
+        self._start_pcr500m_power_supply_worker(
+            "off",
+            power_supply_id,
+        )
+
+    def _start_pcr500m_power_supply_worker(
+        self,
+        action,
+        power_supply_id,
+        power_supply_parameters=None,
+    ):
+        worker = PCR500MPowerSupplyWorker(
+            instrument_manager=self.instrument_manager,
+            power_supply_id=power_supply_id,
+            action=action,
+            power_supply_parameters=power_supply_parameters,
+        )
+        self.pcr500m_power_supply_worker = worker
+        self.pcr500m_power_supply_pending_result = None
+        self.pcr500m_power_supply_pending_error = None
+        if action == "on":
+            self.pcr500m_power_supply_cleanup_retry_attempted = False
+
+        worker.status_changed.connect(
+            self.on_pcr500m_power_supply_status_changed
+        )
+        worker.completed.connect(
+            self.on_pcr500m_power_supply_completed
+        )
+        worker.failed.connect(
+            self.on_pcr500m_power_supply_failed
+        )
+        worker.finished.connect(
+            self.on_pcr500m_power_supply_worker_finished
+        )
+        QTimer.singleShot(0, worker.start)
+
+    @Slot(str)
+    def on_pcr500m_power_supply_status_changed(self, message):
+        self.log("INSTRUMENT", message)
+
+    @Slot(dict)
+    def on_pcr500m_power_supply_completed(self, result):
+        self.pcr500m_power_supply_pending_result = result
+
+    @Slot(str)
+    def on_pcr500m_power_supply_failed(self, message):
+        self.pcr500m_power_supply_pending_error = str(message)
+        self.log(
+            "ERROR",
+            f"PCR500M power-supply operation failed: {message}",
+        )
+
+    @Slot()
+    def on_pcr500m_power_supply_worker_finished(self):
+        worker = self.pcr500m_power_supply_worker
+        if worker is None:
+            return
+
+        result = self.pcr500m_power_supply_pending_result
+        worker_error = self.pcr500m_power_supply_pending_error
+        pending_finalization = (
+            self.pcr500m_power_supply_pending_finalization
+        )
+
+        self.pcr500m_power_supply_worker = None
+        self.pcr500m_power_supply_pending_result = None
+        self.pcr500m_power_supply_pending_error = None
+        worker.deleteLater()
+
+        if worker_error or result is None:
+            reason = worker_error or (
+                "PCR500M power-supply worker ended without a result."
+            )
+            if (
+                worker.power_supply_connected
+                or worker.output_activated
+            ) and not worker.output_off_verified:
+                status = (
+                    pending_finalization[0]
+                    if pending_finalization
+                    else "ERROR"
+                )
+                if self._retry_pcr500m_shutdown(
+                    worker.power_supply_id,
+                    status,
+                    reason,
+                ):
+                    return
+
+            if worker.output_off_verified:
+                self.active_power_supply_id = None
+                self.active_power_supply_parameters = None
+
+            if not worker.output_off_verified and worker.output_activated:
+                reason += (
+                    " CRITICAL: PCR500M output OFF could not be verified; "
+                    "check the instrument front panel immediately."
+                )
+
+            if pending_finalization:
+                reason = f"{pending_finalization[1]} | {reason}"
+                status = pending_finalization[0]
+            else:
+                status = "ERROR"
+
+            self.pcr500m_power_supply_pending_finalization = None
+            self._finalize_after_pcr500m_shutdown(status, reason)
+            return
+
+        if pending_finalization:
+            if worker.action == "on" and not worker.output_off_verified:
+                if self._retry_pcr500m_shutdown(
+                    worker.power_supply_id,
+                    pending_finalization[0],
+                    pending_finalization[1],
+                ):
+                    return
+
+            self.active_power_supply_id = None
+            self.active_power_supply_parameters = None
+            status, reason = pending_finalization
+            self.pcr500m_power_supply_pending_finalization = None
+            self._finalize_after_pcr500m_shutdown(status, reason)
+            return
+
+        if worker.action == "on":
+            self.active_power_supply_id = worker.power_supply_id
+            self.active_power_supply_parameters = dict(
+                worker.power_supply_parameters
+            )
+            self.log(
+                "INSTRUMENT",
+                f"PCR500M '{worker.power_supply_id}' output is ON. "
+                "It will remain ON until its matching OFF step.",
+            )
+            message = "PCR500M output ON and verified."
+        else:
+            self.active_power_supply_id = None
+            self.active_power_supply_parameters = None
+            self.log(
+                "INSTRUMENT",
+                f"PCR500M '{worker.power_supply_id}' output OFF verified.",
+            )
+            message = "PCR500M output OFF and verified."
+
+        step_id = self.current_configuration.get(
+            "id",
+            f"step_{self.index + 1}",
+        )
+        self.store_measurement_result(step_id, result)
+        self.waiting = False
+        self.finish_current_step(
+            StepOutcome(
+                success=True,
+                message=message,
+                data=result,
+            )
+        )
+
+    def _finalize_after_pcr500m_shutdown(self, execution_status, reason):
+        if not self.result_saved:
+            self.finalize_abnormal_workflow(
+                execution_status=execution_status,
+                reason=reason,
+            )
+            return
+
+        self.running = False
+        self.waiting = False
+        if execution_status == "ABORTED":
+            self.log("ABORT", reason)
+            self.aborted.emit(reason)
+        else:
+            self.log("ERROR", reason)
+            self.failed.emit(reason)
+
+    def _retry_pcr500m_shutdown(
+        self,
+        power_supply_id,
+        execution_status,
+        reason,
+    ):
+        if self.pcr500m_power_supply_cleanup_retry_attempted:
+            return False
+
+        self.pcr500m_power_supply_cleanup_retry_attempted = True
+        self.pcr500m_power_supply_pending_finalization = (
+            execution_status,
+            reason,
+        )
+        self.active_power_supply_id = power_supply_id
+        self._start_pcr500m_power_supply_worker(
+            "off",
+            power_supply_id,
+        )
+        return True
+
+    def _request_pcr500m_safe_shutdown(
+        self,
+        execution_status,
+        reason,
+    ):
+        worker = self.pcr500m_power_supply_worker
+        if worker is not None:
+            if self.pcr500m_power_supply_pending_finalization is None:
+                self.pcr500m_power_supply_pending_finalization = (
+                    execution_status,
+                    reason,
+                )
+            if worker.action == "on":
+                worker.request_stop()
+            return True
+
+        if self.active_power_supply_id is None:
+            return False
+
+        self.pcr500m_power_supply_pending_finalization = (
+            execution_status,
+            reason,
+        )
+        self._start_pcr500m_power_supply_worker(
+            "off",
+            self.active_power_supply_id,
+        )
+        return True
+
+    # ==========================================
     # INTERACTION HANDLING
     # ==========================================
 
@@ -1126,6 +1449,16 @@ class WorkflowEngine(QObject):
 
     def complete_workflow(self):
 
+        if (
+            self.active_power_supply_id is not None
+            or self.pcr500m_power_supply_worker is not None
+        ):
+            self.fail(
+                "Workflow reached completion while PCR500M output "
+                "was still active."
+            )
+            return
+
         if not self.result_saved:
 
             self.fail(
@@ -1151,6 +1484,18 @@ class WorkflowEngine(QObject):
 
         self.timer.stop()
 
+        if self._request_pcr500m_safe_shutdown(
+            "ERROR",
+            str(message),
+        ):
+            self.running = False
+            self.waiting = False
+            self.log(
+                "ERROR",
+                f"{message} Waiting for PCR500M output OFF verification.",
+            )
+            return
+
         if self.result_saved:
 
             self.running = False
@@ -1167,10 +1512,30 @@ class WorkflowEngine(QObject):
 
     def stop(self):
 
-        if not self.running:
+        if (
+            not self.running
+            and self.active_power_supply_id is None
+            and self.pcr500m_power_supply_worker is None
+        ):
             return
 
         self.timer.stop()
+
+        if self._request_pcr500m_safe_shutdown(
+            "ABORTED",
+            "Workflow aborted by operator.",
+        ):
+            self.running = False
+            self.waiting = False
+            self.log(
+                "ABORT",
+                "Workflow abort requested. Waiting for PCR500M output "
+                "OFF verification.",
+            )
+            return
+
+        if not self.running:
+            return
 
         # AC Volt Confirmation harus menyelesaikan
         # safe shutdown sebelum workflow difinalisasi.

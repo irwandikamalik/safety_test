@@ -76,6 +76,14 @@ def validate_sequence_dependencies(steps: list, errors: list) -> None:
             if step_id:
                 register_output(f"measurements.{step_id}", prefix)
 
+        elif step_type in (
+            "pcr500m_power_supply",
+            "pcr500m_power_supply_off",
+        ):
+            step_id = step.get("id")
+            if step_id:
+                register_output(f"measurements.{step_id}", prefix)
+
         elif step_type in ("instrument_test", "ac_volt_confirmation"):
             step_id = step.get("id")
             if step_id:
@@ -96,6 +104,84 @@ def validate_sequence_dependencies(steps: list, errors: list) -> None:
                     f"{prefix}: result source '{source}' is not available. "
                     "A preceding step must produce it."
                 )
+
+
+def validate_power_supply_lifecycle(steps: list, errors: list) -> None:
+    active_supply = None
+    active_step_number = None
+    result_finalization_started = False
+
+    for index, step in enumerate(steps):
+        if not isinstance(step, dict) or step.get("enabled", True) is not True:
+            continue
+
+        step_type = step.get("type")
+        if (
+            result_finalization_started
+            and step_type in (
+                "pcr500m_power_supply",
+                "pcr500m_power_supply_off",
+            )
+        ):
+            errors.append(
+                f"Step {index + 1}: PCR500M power steps must occur before "
+                "building or saving the final result."
+            )
+
+        if (
+            active_supply is not None
+            and step_type in ("build_result", "save_result")
+        ):
+            errors.append(
+                f"Step {index + 1}: turn PCR500M '{active_supply}' OFF "
+                "before building or saving the final result."
+            )
+
+        if step_type in ("build_result", "save_result"):
+            result_finalization_started = True
+
+        if step_type not in (
+            "pcr500m_power_supply",
+            "pcr500m_power_supply_off",
+        ):
+            continue
+
+        parameters = step.get("parameters", {})
+        if not isinstance(parameters, dict):
+            continue
+        power_supply = parameters.get("power_supply")
+        prefix = f"Step {index + 1}"
+
+        if step_type == "pcr500m_power_supply":
+            if active_supply is not None:
+                errors.append(
+                    f"{prefix}: PCR500M '{active_supply}' is still ON "
+                    f"from step {active_step_number}; turn it OFF first."
+                )
+            elif isinstance(power_supply, str) and power_supply.strip():
+                active_supply = power_supply
+                active_step_number = index + 1
+            continue
+
+        if active_supply is None:
+            errors.append(
+                f"{prefix}: PCR500M power-off has no preceding enabled "
+                "power-on step."
+            )
+        elif power_supply != active_supply:
+            errors.append(
+                f"{prefix}: PCR500M power-off instrument must match "
+                f"the active power-on instrument '{active_supply}'."
+            )
+        else:
+            active_supply = None
+            active_step_number = None
+
+    if active_supply is not None:
+        errors.append(
+            f"PCR500M '{active_supply}' turned ON at step "
+            f"{active_step_number} has no matching power-off step."
+        )
 
 
 def _validate_validation_data_deps(

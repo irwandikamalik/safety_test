@@ -3,7 +3,7 @@ from datetime import datetime
 import math
 import time
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QShortcut, QKeySequence, QColor
 from PySide6.QtWidgets import (
     QWidget,
@@ -50,6 +50,8 @@ def create_panel(title):
 
 
 class DashboardPage(QWidget):
+
+    workflow_stopped = Signal()
 
     def __init__(self, parent=None):
 
@@ -563,12 +565,6 @@ class DashboardPage(QWidget):
 
         self.sequence_table.setRowCount(0)
 
-        test_parameters = (
-            (self.model_configuration or {})
-            .get("parameters", {})
-            .get("test_parameters", {})
-        )
-
         for step in steps:
 
             if not isinstance(step, dict):
@@ -602,22 +598,40 @@ class DashboardPage(QWidget):
                     "-"
                 )
             if step_type == "instrument_test":
-
-                if function in test_parameters:
-
-                    function_parameters = test_parameters[function]
-
+                function_parameters = step_parameters.get(
+                    "test_parameters",
+                    {}
+                )
+                if isinstance(function_parameters, dict):
                     lower = function_parameters.get("lower", "-")
                     upper = function_parameters.get("upper", "-")
 
             if step_type == "ac_volt_confirmation":
-
-                confirmation_parameters = test_parameters.get(
-                    "ac_volt_confirmation", {}
+                confirmation_parameters = step_parameters.get(
+                    "test_parameters",
+                    {}
                 )
+                if isinstance(confirmation_parameters, dict):
+                    lower = confirmation_parameters.get("lower", "-")
+                    upper = confirmation_parameters.get("upper", "-")
 
-                lower = confirmation_parameters.get("lower", "-")
-                upper = confirmation_parameters.get("upper", "-")
+            if step_type == "pcr500m_power_supply":
+                test_parameters = step_parameters.get(
+                    "test_parameters",
+                    {},
+                )
+                if isinstance(test_parameters, dict):
+                    supply_parameters = test_parameters.get(
+                        "power_supply",
+                        {},
+                    )
+                    if isinstance(supply_parameters, dict):
+                        description = (
+                            f"{supply_parameters.get('output_voltage_V', '-')} V, "
+                            f"{supply_parameters.get('frequency_Hz', '-')} Hz"
+                        )
+            elif step_type == "pcr500m_power_supply_off":
+                description = "PCR500M output OFF"
 
             status = (
                 "WAITING"
@@ -643,6 +657,19 @@ class DashboardPage(QWidget):
                 "Login operator terlebih dahulu."
             )
 
+            return
+
+        if self.engine and (
+            self.engine.active_power_supply_id is not None
+            or self.engine.pcr500m_power_supply_worker is not None
+        ):
+            QMessageBox.critical(
+                self,
+                "PCR500M Output State Unknown",
+                "A previous PCR500M output was not confirmed OFF. "
+                "Inspect the instrument and turn its output OFF before "
+                "starting another workflow.",
+            )
             return
 
         # --------------------------------------
@@ -795,12 +822,27 @@ class DashboardPage(QWidget):
     def on_ac_volt_status_changed(self, message):
 
         if message == "AC Volt Confirmation is running...":
-            parameters = (
+            steps = (
                 self.model_configuration
-                .get("parameters", {})
-                .get("test_parameters", {})
-                .get("ac_volt_confirmation", {})
+                .get("sequence", {})
+                .get("steps", [])
             )
+            parameters = {}
+            if (
+                isinstance(self.current_step_row, int)
+                and 0 <= self.current_step_row < len(steps)
+            ):
+                step_parameters = steps[self.current_step_row].get(
+                    "parameters",
+                    {}
+                )
+                if isinstance(step_parameters, dict):
+                    parameters = step_parameters.get(
+                        "test_parameters",
+                        {}
+                    )
+            if not isinstance(parameters, dict):
+                parameters = {}
 
             self.ac_volt_timer_duration_s = float(
                 parameters.get("evaluation_duration_s", 10)
@@ -929,6 +971,7 @@ class DashboardPage(QWidget):
                     0,
                     self.focus_start_button
                 )
+                self.workflow_stopped.emit()
 
                 return
 
@@ -1005,6 +1048,45 @@ class DashboardPage(QWidget):
             self.engine.start_ac_volt_confirmation(
                 parameters,
                 interactive=False
+            )
+
+        elif interaction_type == "pcr500m_power_supply":
+            parameters = request.get("parameters", {})
+            test_parameters = parameters.get("test_parameters", {})
+            supply_parameters = (
+                test_parameters.get("power_supply", {})
+                if isinstance(test_parameters, dict)
+                else {}
+            )
+            message = (
+                "PCR500M output will be energized with these settings:\n\n"
+                f"Voltage range: "
+                f"{supply_parameters.get('voltage_range_V', '-')} V\n"
+                f"Output voltage: "
+                f"{supply_parameters.get('output_voltage_V', '-')} V\n"
+                f"Frequency: "
+                f"{supply_parameters.get('frequency_Hz', '-')} Hz\n\n"
+                "The output remains ON until its matching OFF step. "
+                "It will also be shut down if the workflow is aborted "
+                "or fails. Confirm the test area is clear and the DUT "
+                "is connected safely before approving."
+            )
+            dialog = ApprovalDialog(
+                self,
+                "PCR500M Power-On Safety Approval",
+                message,
+            )
+            if not dialog.exec():
+                self.abort_sequence()
+                return
+            self.engine.start_pcr500m_power_supply(
+                parameters,
+                operator_approved=True,
+            )
+
+        elif interaction_type == "pcr500m_power_supply_off":
+            self.engine.stop_pcr500m_power_supply(
+                request.get("parameters", {})
             )
 
         elif interaction_type == "live_measurement":
@@ -1174,7 +1256,13 @@ class DashboardPage(QWidget):
 
         self.add_log("ABORT", message)
 
-        self.start_button.setEnabled(True)
+        self.start_button.setEnabled(
+            self.engine is None
+            or (
+                self.engine.active_power_supply_id is None
+                and self.engine.pcr500m_power_supply_worker is None
+            )
+        )
         self.abort_button.setEnabled(False)
 
         self.serial_input.setEnabled(True)
@@ -1208,7 +1296,13 @@ class DashboardPage(QWidget):
             "Workflow completed successfully."
         )
 
-        self.start_button.setEnabled(True)
+        self.start_button.setEnabled(
+            self.engine is None
+            or (
+                self.engine.active_power_supply_id is None
+                and self.engine.pcr500m_power_supply_worker is None
+            )
+        )
         self.abort_button.setEnabled(False)
 
         self.serial_input.setEnabled(True)
@@ -1223,12 +1317,19 @@ class DashboardPage(QWidget):
         self.serial_input.clear()
 
         QTimer.singleShot(0, self.serial_input.setFocus)
+        self.workflow_stopped.emit()
 
     def workflow_failed(self, message):
 
         self.add_log("ERROR", message)
 
-        self.start_button.setEnabled(True)
+        self.start_button.setEnabled(
+            self.engine is None
+            or (
+                self.engine.active_power_supply_id is None
+                and self.engine.pcr500m_power_supply_worker is None
+            )
+        )
         self.abort_button.setEnabled(False)
 
         self.serial_input.setEnabled(True)
@@ -1241,6 +1342,7 @@ class DashboardPage(QWidget):
         )
 
         QTimer.singleShot(0, self.serial_input.setFocus)
+        self.workflow_stopped.emit()
 
     def mark_current_step_ng(self):
 

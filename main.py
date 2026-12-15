@@ -17,6 +17,10 @@ def main():
     app.setStyleSheet(APP_STYLE)
 
     window = MainWindow()
+
+    if window.operator is None:
+        return
+
     window.showMaximized()
 
     sys.exit(app.exec())

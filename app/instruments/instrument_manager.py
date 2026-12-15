@@ -82,9 +82,6 @@ class InstrumentManager:
                     f"Invalid model instrument configuration: {instrument_id}"
                 )
 
-            if model_config.get("enabled") is not True:
-                continue
-
             catalog_id = model_config.get("catalog_id")
 
             if not catalog_id:
@@ -140,40 +137,6 @@ class InstrumentManager:
 
         merged = dict(catalog_config)
 
-        catalog_connection = catalog_config.get(
-            "connection", {}
-        )
-
-        overrides = model_config.get(
-            "overrides", {}
-        )
-
-        if not isinstance(overrides, dict):
-            raise ValueError(
-                "Instrument overrides must be an object."
-            )
-
-        connection_overrides = overrides.get(
-            "connection", {}
-        )
-
-        if not isinstance(connection_overrides, dict):
-            raise ValueError(
-                "Connection overrides must be an object."
-            )
-
-        merged["connection"] = {
-            **catalog_connection,
-            **connection_overrides
-        }
-
-        for key, value in overrides.items():
-
-            if key == "connection":
-                continue
-
-            merged[key] = value
-
         merged["catalog_id"] = model_config.get(
             "catalog_id"
         )
@@ -186,7 +149,7 @@ class InstrumentManager:
 
         if instrument is None:
             raise ValueError(
-                f"Instrument not found or disabled: {instrument_id}"
+                f"Instrument not found: {instrument_id}"
             )
 
         return instrument
@@ -220,7 +183,8 @@ class InstrumentManager:
     def read_measurements(
         self,
         instrument_id,
-        measurement_ids=None
+        measurement_ids=None,
+        element=None
     ):
 
         instrument = self.get_instrument(instrument_id)
@@ -239,11 +203,6 @@ class InstrumentManager:
             )
 
         selected_ids = measurement_ids
-
-        if selected_ids is None:
-            selected_ids = instrument_configuration.get(
-                "selected_measurements", []
-            )
 
         if not selected_ids:
             raise ValueError(
@@ -275,9 +234,7 @@ class InstrumentManager:
 
         parameters = {
             "measurements": measurement_definitions,
-            "element": instrument_configuration.get(
-                "element", 1
-            ),
+            "element": element if element is not None else 1,
             "simulation_values": instrument_configuration.get(
                 "simulation_values", {}
             )
@@ -312,7 +269,8 @@ class InstrumentManager:
     def output_on(
         self,
         instrument_id,
-        safety_approved=False
+        safety_approved=False,
+        expected_configuration=None,
     ):
 
         instrument = self.get_instrument(
@@ -331,7 +289,8 @@ class InstrumentManager:
             )
 
         return output_on_method(
-            safety_approved=safety_approved
+            safety_approved=safety_approved,
+            expected_configuration=expected_configuration,
         )
 
     def output_off(self, instrument_id):
