@@ -275,6 +275,7 @@ class MeasurementDialog(QDialog):
         function = result.get("function")
 
         test_titles = {
+            "ir": "Insulation Resistance Test",
             "acw": "AC Hipot Test",
             "ecac": "Ground Bond Test (AC)",
             "ecdc": "Ground Bond Test (DC)"
@@ -362,6 +363,16 @@ class MeasurementDialog(QDialog):
                     measured_current_mA,
                     "mA"
                 )
+
+        elif function == "ir":
+            add_row("Test Voltage:", result.get("voltage_V"), "V")
+            add_row("Measured Current:", result.get("current_A"), "A")
+            add_row(
+                "Insulation Resistance:",
+                result.get("resistance_ohm"),
+                "ohm",
+            )
+            add_row("Test Time:", result.get("test_time_s"), "s")
 
         # ======================================
         # GROUND BOND TEST (AC / DC)

@@ -21,10 +21,10 @@
         "MODEL-C": {
             "start_suffix": 1,
             "end_suffix": 3,
-            "expected_value": "wan",
+            "expected_value": "123",
             "min_length": null,
             "max_length": null,
-            "exact_length": 10,
+            "exact_length": 3,
             "enabled": true
         }
     }

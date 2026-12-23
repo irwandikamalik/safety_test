@@ -40,7 +40,7 @@ class WorkflowSequenceEditor(QWidget):
     sequence_changed = Signal(dict)
 
     STEP_TYPE_LABELS = {
-        "instrument_test": "TOS9302 Safety Test",
+        "instrument_test": "Kikusui Safety Test",
         "instrument_measurement": "WT310E Measurement",
         "ac_volt_confirmation": (
             "PCR500M AC Supply + WT310E Measurement"
@@ -834,7 +834,7 @@ class WorkflowSequenceEditor(QWidget):
         schema = TEST_FUNCTION_SCHEMAS.get(function)
         if schema is None:
             self.parameter_form.addRow(
-                QLabel("Select a supported TOS9302 test function.")
+                QLabel("Select a supported instrument test function.")
             )
             self._specialized_widgets["test_parameters"] = {}
             return

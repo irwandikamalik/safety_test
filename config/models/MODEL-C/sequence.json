@@ -16,54 +16,19 @@
         {
             "enabled": true,
             "id": "step_002",
-            "name": "Scan Door Top",
+            "name": "Kikusui TOS7301 - IR - Insulation Resistance",
             "parameters": {
-                "field": "door_top",
-                "label": "Door Top Barcode",
-                "placeholder": "Scan Door Top Barcode",
-                "required": true
+                "function": "ir",
+                "instrument": "kikusui_tos7301",
+                "test_parameters": {
+                    "limit_voltage_V": 1025.0,
+                    "rise_time_s": 2.0,
+                    "test_time_s": 2.0,
+                    "test_voltage_V": 500.0,
+                    "upper": 20.0
+                }
             },
-            "type": "input"
-        },
-        {
-            "enabled": true,
-            "id": "step_006",
-            "name": "Scan Serial Test",
-            "parameters": {
-                "field": "serial_test",
-                "label": "Serial Test Barcode",
-                "placeholder": "Scan Serial Test Barcode",
-                "required": true
-            },
-            "type": "input"
-        },
-        {
-            "enabled": true,
-            "id": "step_003",
-            "name": "Scan Door Bottom",
-            "parameters": {
-                "field": "door_bottom",
-                "label": "Door Bottom Barcode",
-                "placeholder": "Scan Door Bottom Barcode",
-                "required": true
-            },
-            "type": "input"
-        },
-        {
-            "enabled": true,
-            "id": "step_004",
-            "name": "Instrument Measurement",
-            "parameters": {
-                "duration_s": 5,
-                "element": 1,
-                "instrument": "wt310e",
-                "measurements": [
-                    "voltage",
-                    "current"
-                ],
-                "sample_interval_s": 5
-            },
-            "type": "instrument_measurement"
+            "type": "instrument_test"
         }
     ],
     "version": 1

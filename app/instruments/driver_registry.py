@@ -11,6 +11,10 @@ from app.instruments.kikusui_tos9302_instrument import (
     KikusuiTOS9302Instrument
 )
 
+from app.instruments.kikusui_tos7301_instrument import (
+    KikusuiTOS7301Instrument
+)
+
 from app.instruments.kikusui_pcr500m_instrument import (
     KikusuiPCR500MInstrument
 )
@@ -35,6 +39,11 @@ class DriverRegistry:
         self.register(
             "kikusui_tos9302",
             KikusuiTOS9302Instrument
+        )
+
+        self.register(
+            "kikusui_tos7301",
+            KikusuiTOS7301Instrument
         )
 
         self.register(

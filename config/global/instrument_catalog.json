@@ -20,6 +20,24 @@
                 "ecdc"
             ]
         },
+        "kikusui_tos7301": {
+            "name": "Kikusui TOS7301",
+            "driver": "kikusui_tos7301",
+            "connection": {
+                "interface": "USB",
+                "resource": "USB0::0x0B3E::0x105D::GW004429::INSTR",
+                "timeout": 5000,
+                "backend": "",
+                "read_termination": "\n",
+                "write_termination": "\n"
+            },
+            "commands": {
+                "identify": "*IDN?"
+            },
+            "supported_functions": [
+                "ir"
+            ]
+        },
         "yokogawa_wt310e": {
             "name": "Yokogawa WT310E",
             "driver": "generic_scpi",

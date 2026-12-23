@@ -1022,7 +1022,7 @@ class DashboardPage(QWidget):
                 "approved": True
             })
 
-        elif interaction_type == "tos9302":
+        elif interaction_type in ("instrument_test_result", "tos9302"):
 
             result = request.get("result", {})
 
@@ -1186,6 +1186,22 @@ class DashboardPage(QWidget):
                     f"Current: {float(current_mA):.3f} mA"
                 )
 
+        elif function == "ir":
+            voltage = result.get("voltage_V")
+            current = result.get("current_A")
+            resistance = result.get("resistance_ohm")
+            test_time = result.get("test_time_s")
+            if voltage is not None:
+                display_lines.append(f"Voltage: {float(voltage):.2f} V")
+            if current is not None:
+                display_lines.append(f"Current: {float(current):g} A")
+            if resistance is not None:
+                display_lines.append(
+                    f"Insulation resistance: {float(resistance):g} ohm"
+                )
+            if test_time is not None:
+                display_lines.append(f"Test time: {float(test_time):g} s")
+
         # ======================================
         # GROUND BOND TEST
         # ======================================
@@ -1321,6 +1337,8 @@ class DashboardPage(QWidget):
 
     def workflow_failed(self, message):
 
+        self.mark_current_step_ng(show_dialog=False)
+
         self.add_log("ERROR", message)
 
         self.start_button.setEnabled(
@@ -1344,12 +1362,14 @@ class DashboardPage(QWidget):
         QTimer.singleShot(0, self.serial_input.setFocus)
         self.workflow_stopped.emit()
 
-    def mark_current_step_ng(self):
+    def mark_current_step_ng(self, show_dialog=True):
 
         if self.current_step_row is None:
             return
 
         row = self.current_step_row
+        if not (0 <= row < self.sequence_table.rowCount()):
+            return
 
         self.set_table_item(
             row,
@@ -1357,8 +1377,9 @@ class DashboardPage(QWidget):
             "NG"
         )
 
-        QMessageBox.critical(
-            self,
-            "Workflow Aborted",
-            "Workflow aborted. Current step marked as NG."
-        )
+        if show_dialog:
+            QMessageBox.critical(
+                self,
+                "Workflow Aborted",
+                "Workflow aborted. Current step marked as NG."
+            )

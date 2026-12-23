@@ -139,6 +139,44 @@ def _validate_instrument_test_step(
                 f"{', '.join(JUDGMENT_TYPES)}."
             )
 
+    if function == "ir":
+        positive_fields = (
+            "test_voltage_V",
+            "limit_voltage_V",
+            "upper",
+            "test_time_s",
+        )
+        non_negative_fields = (
+            "rise_time_s",
+            "lower",
+            "judgment_delay_s",
+        )
+        for field in positive_fields + non_negative_fields:
+            value = test_parameters.get(field)
+            if not isinstance(value, (int, float)) or isinstance(value, bool):
+                continue
+            if not math.isfinite(value):
+                errors.append(f"{prefix}: {field} must be finite.")
+            elif field in positive_fields and value <= 0:
+                errors.append(f"{prefix}: {field} must be positive.")
+            elif field in non_negative_fields and value < 0:
+                errors.append(f"{prefix}: {field} cannot be negative.")
+
+        test_voltage = test_parameters.get("test_voltage_V")
+        voltage_limit = test_parameters.get("limit_voltage_V")
+        if (
+            isinstance(test_voltage, (int, float))
+            and not isinstance(test_voltage, bool)
+            and math.isfinite(test_voltage)
+            and isinstance(voltage_limit, (int, float))
+            and not isinstance(voltage_limit, bool)
+            and math.isfinite(voltage_limit)
+            and test_voltage > voltage_limit
+        ):
+            errors.append(
+                f"{prefix}: test_voltage_V cannot exceed limit_voltage_V."
+            )
+
     lower = test_parameters.get("lower")
     upper = test_parameters.get("upper")
     if (

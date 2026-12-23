@@ -1,6 +1,26 @@
 """Editable parameters for instrument operations supported by the drivers."""
 
 TEST_FUNCTION_SCHEMAS = {
+    "ir": {
+        "label": "IR - Insulation Resistance",
+        "required": {
+            "test_voltage_V": ("Test Voltage (V)", float),
+            "limit_voltage_V": ("Voltage Limit (V)", float),
+            "upper": ("Upper Resistance Limit (ohm)", float),
+            "test_time_s": ("Test Time (s)", float),
+            "rise_time_s": ("Voltage Rise Time (s)", float),
+        },
+        "optional": {
+            "lower": ("Lower Resistance Limit (ohm)", float),
+            "judgment_delay_s": ("Judgment Delay (s)", float),
+            "simulation_resistance_ohm": (
+                "Simulation Resistance (ohm)",
+                float,
+            ),
+            "simulation_voltage_V": ("Simulation Voltage (V)", float),
+            "simulation_current_A": ("Simulation Current (A)", float),
+        },
+    },
     "acw": {
         "label": "ACW - AC withstand / hipot",
         "required": {

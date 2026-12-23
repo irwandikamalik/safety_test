@@ -86,7 +86,7 @@ class InstrumentTestStep(BaseStep):
                 success=True,
                 message=f"{self._function} test completed: {judgment}.",
                 interaction={
-                    "type": "tos9302",
+                    "type": "instrument_test_result",
                     "result": result
                 },
                 data=result

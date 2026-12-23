@@ -48,8 +48,13 @@ class SimulationInstrument(BaseInstrument):
                 "Test parameters must be a dictionary."
             )
 
+        function = str(function).strip().lower()
+
         if function == "acw":
             return self._simulate_ac_hipot(parameters)
+
+        if function == "ir":
+            return self._simulate_insulation_resistance(parameters)
 
         if function == "ecac":
             return self._simulate_ground_bond(
@@ -66,6 +71,78 @@ class SimulationInstrument(BaseInstrument):
         raise ValueError(
             f"Unsupported simulation function: {function}"
         )
+
+    def _simulate_insulation_resistance(self, parameters):
+        test_voltage = float(parameters["test_voltage_V"])
+        voltage_limit = float(parameters["limit_voltage_V"])
+        upper = float(parameters["upper"])
+        lower = float(parameters.get("lower", 0.0))
+        duration = float(parameters["test_time_s"])
+        rise_time = float(parameters["rise_time_s"])
+        judgment_delay = float(parameters.get("judgment_delay_s", 0.0))
+        resistance = float(
+            parameters.get("simulation_resistance_ohm", 100000000.0)
+        )
+        measured_voltage = float(
+            parameters.get("simulation_voltage_V", test_voltage)
+        )
+        current = float(
+            parameters.get(
+                "simulation_current_A",
+                measured_voltage / resistance if resistance else 0.0,
+            )
+        )
+
+        numeric_values = (
+            test_voltage,
+            voltage_limit,
+            upper,
+            lower,
+            duration,
+            rise_time,
+            judgment_delay,
+            resistance,
+            measured_voltage,
+            current,
+        )
+        if not all(math.isfinite(value) for value in numeric_values):
+            raise ValueError("IR test parameters must be finite numbers.")
+        if (
+            test_voltage <= 0
+            or voltage_limit <= 0
+            or upper <= 0
+            or lower < 0
+            or duration <= 0
+            or rise_time < 0
+            or judgment_delay < 0
+            or resistance < 0
+            or current < 0
+        ):
+            raise ValueError("Invalid Insulation Resistance Test parameters.")
+        if test_voltage > voltage_limit:
+            raise ValueError(
+                "Test voltage exceeds the configured voltage limit."
+            )
+        if lower > upper:
+            raise ValueError(
+                "Lower resistance limit cannot exceed upper limit."
+            )
+
+        passed = lower <= resistance <= upper
+        return {
+            "instrument": self.configuration.get(
+                "name", "Simulation Instrument"
+            ),
+            "instrument_function": "IR",
+            "function": "ir",
+            "voltage_V": measured_voltage,
+            "current_A": current,
+            "resistance_ohm": resistance,
+            "test_time_s": duration,
+            "judgment": "PASS" if passed else "FAIL",
+            "result": "PASS" if passed else "FAIL",
+            "simulation": True,
+        }
 
     # ==================================================
     # AC HIPOT TEST
