@@ -4,6 +4,13 @@ import math
 
 from copy import deepcopy
 
+from app.utils.result_export import (
+    build_result_export_row,
+    filter_measurements_by_saved_fields,
+    filter_test_judgments_by_saved_fields,
+    format_result_timestamp,
+)
+
 
 class ResultValidator:
 
@@ -98,6 +105,9 @@ class ResultValidator:
                 )
 
         system["test_id"] = str(system["test_id"]).strip()
+        system["timestamp"] = format_result_timestamp(
+            str(system["timestamp"])
+        )
 
         # APPLICATION MODE
         application_mode = str(
@@ -143,8 +153,10 @@ class ResultValidator:
 
         # OPTIONAL STRUCTURED SECTIONS
         optional_sections = (
+            "inputs",
             "measurements",
             "test_judgments",
+            "measurement_save_fields",
             "custom",
         )
 
@@ -155,6 +167,20 @@ class ResultValidator:
                         f"Section '{section_name}' must be a dictionary."
                     )
 
+        measurement_save_fields = record.get(
+            "measurement_save_fields",
+            {},
+        )
+        record["measurements"] = filter_measurements_by_saved_fields(
+            record.get("measurements", {}),
+            measurement_save_fields,
+        )
+        record["test_judgments"] = filter_test_judgments_by_saved_fields(
+            record.get("test_judgments", {}),
+            measurement_save_fields,
+        )
+
+        record["export_row"] = build_result_export_row(record)
 
         # NUMERIC VALIDATION
         findings = cls.find_non_finite_values(record)

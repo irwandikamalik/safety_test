@@ -85,6 +85,22 @@ def validate_step_specific_rules(
     prefix: str,
     errors: list,
 ) -> None:
+    if step_type in (
+        "instrument_test",
+        "instrument_measurement",
+        "ac_volt_confirmation",
+        "pcr500m_power_supply",
+        "pcr500m_power_supply_off",
+    ):
+        save_fields = parameters.get("save_fields")
+        if save_fields is not None:
+            validate_string_list(
+                save_fields,
+                f"{prefix}: save_fields",
+                errors,
+                unique=True,
+            )
+
     if step_type in ("validate_serial", "validate_barcode"):
         _validate_pattern_step(parameters, prefix, errors)
     elif step_type == "instrument_test":
@@ -105,8 +121,19 @@ def validate_step_specific_rules(
         source = parameters.get("source", "result")
         if not isinstance(source, str) or not source.strip():
             errors.append(f"{prefix}: source must be a non-empty string.")
+    elif step_type == "save_to_csv":
+        source = parameters.get("source", "result")
+        if not isinstance(source, str) or not source.strip():
+            errors.append(f"{prefix}: source must be a non-empty string.")
 
-
+        file_path = parameters.get(
+            "file",
+            "data/test_results_export.csv"
+        )
+        if not isinstance(file_path, str) or not file_path.strip():
+            errors.append(f"{prefix}: file must be a non-empty string.")
+        elif not file_path.lower().endswith(".csv"):
+            errors.append(f"{prefix}: file must have a .csv extension.")
 def _validate_instrument_test_step(
     parameters: dict,
     prefix: str,

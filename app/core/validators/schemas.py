@@ -38,6 +38,7 @@ STEP_SCHEMAS = {
             "label": str,
             "placeholder": str,
             "required": bool,
+            "save_in_result": bool,
         },
     },
     "validate_serial": {
@@ -72,7 +73,9 @@ STEP_SCHEMAS = {
             "function": str,
             "test_parameters": dict,
         },
-        "optional": {},
+        "optional": {
+            "save_fields": list,
+        },
     },
     "instrument_measurement": {
         "required": {
@@ -83,6 +86,7 @@ STEP_SCHEMAS = {
             "duration_s": (int, float),
             "sample_interval_s": (int, float),
             "element": int,
+            "save_fields": list,
         },
     },
     "ac_volt_confirmation": {
@@ -94,6 +98,7 @@ STEP_SCHEMAS = {
         },
         "optional": {
             "element": int,
+            "save_fields": list,
         },
     },
     "pcr500m_power_supply": {
@@ -101,13 +106,17 @@ STEP_SCHEMAS = {
             "power_supply": str,
             "test_parameters": dict,
         },
-        "optional": {},
+        "optional": {
+            "save_fields": list,
+        },
     },
     "pcr500m_power_supply_off": {
         "required": {
             "power_supply": str,
         },
-        "optional": {},
+        "optional": {
+            "save_fields": list,
+        },
     },
     "load_data": {
         "required": {
@@ -149,6 +158,13 @@ STEP_SCHEMAS = {
         "required": {},
         "optional": {
             "source": str,
+        },
+    },
+    "save_to_csv": {
+        "required": {},
+        "optional": {
+            "source": str,
+            "file": str,
         },
     },
 }

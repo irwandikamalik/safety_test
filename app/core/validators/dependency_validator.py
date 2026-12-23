@@ -104,6 +104,13 @@ def validate_sequence_dependencies(steps: list, errors: list) -> None:
                     f"{prefix}: result source '{source}' is not available. "
                     "A preceding step must produce it."
                 )
+        elif step_type == "save_to_csv":
+            source = parameters.get("source", "result")
+            if isinstance(source, str) and source.strip() and not is_path_available(source):
+                errors.append(
+                    f"{prefix}: result source '{source}' is not available. "
+                    "A preceding step must produce it."
+                )
 
 
 def validate_power_supply_lifecycle(steps: list, errors: list) -> None:
@@ -130,14 +137,14 @@ def validate_power_supply_lifecycle(steps: list, errors: list) -> None:
 
         if (
             active_supply is not None
-            and step_type in ("build_result", "save_result")
+            and step_type in ("build_result", "save_result", "save_to_csv")
         ):
             errors.append(
                 f"Step {index + 1}: turn PCR500M '{active_supply}' OFF "
                 "before building or saving the final result."
             )
 
-        if step_type in ("build_result", "save_result"):
+        if step_type in ("build_result", "save_result", "save_to_csv"):
             result_finalization_started = True
 
         if step_type not in (

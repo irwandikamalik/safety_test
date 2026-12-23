@@ -175,19 +175,25 @@ class SimulationInstrument(BaseInstrument):
 
         upper_current = float(
             parameters.get(
-                "upper_mA",
+                "upper",
                 parameters.get(
-                    "current_limit_mA",
+                    "upper_mA",
                     parameters.get(
-                        "withstand_current_max_mA",
-                        5.0
+                        "current_limit_mA",
+                        parameters.get(
+                            "withstand_current_max_mA",
+                            5.0
+                        )
                     )
                 )
             )
         )
 
         lower_current = float(
-            parameters.get("lower_mA", 0.0)
+            parameters.get(
+                "lower",
+                parameters.get("lower_mA", 0.0)
+            )
         )
 
         rise_time = float(

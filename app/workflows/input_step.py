@@ -61,6 +61,22 @@ class InputStep(BaseStep):
                 message=f"{field} cannot be empty."
             )
 
+        if self.parameters.get("save_in_result", True):
+            inputs = context.get("inputs", {})
+            if not isinstance(inputs, dict):
+                return StepOutcome(
+                    success=False,
+                    message="Workflow input data must be a dictionary."
+                )
+
+            inputs = dict(inputs)
+            input_id = self.step_id or field
+            inputs[input_id] = {
+                "field": field,
+                "value": value,
+            }
+            context.set("inputs", inputs)
+
         context.set(field, value)
 
         return StepOutcome(

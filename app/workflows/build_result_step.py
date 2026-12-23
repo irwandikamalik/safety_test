@@ -3,6 +3,12 @@ from copy import deepcopy
 from datetime import datetime
 from uuid import uuid4
 
+from app.utils.result_export import (
+    build_result_export_row,
+    filter_measurements_by_saved_fields,
+    filter_test_judgments_by_saved_fields,
+    format_result_timestamp,
+)
 from app.workflows.base_step import BaseStep, StepOutcome
 
 
@@ -94,6 +100,30 @@ class BuildResultStep(BaseStep):
                 "Test judgments data must be a dictionary."
             )
 
+        measurement_save_fields = context.get(
+            "measurement_save_fields",
+            {},
+        )
+        if not isinstance(measurement_save_fields, dict):
+            raise ValueError(
+                "Measurement save fields must be a dictionary."
+            )
+
+        measurements = filter_measurements_by_saved_fields(
+            measurements,
+            measurement_save_fields,
+        )
+        test_judgments = filter_test_judgments_by_saved_fields(
+            test_judgments,
+            measurement_save_fields,
+        )
+
+        inputs = context.get("inputs", {})
+        if not isinstance(inputs, dict):
+            raise ValueError(
+                "Input data must be a dictionary."
+            )
+
         if judgment is None:
 
             judgment = context.get("judgment")
@@ -117,8 +147,8 @@ class BuildResultStep(BaseStep):
 
         system_data = {
             "test_id": str(uuid4()),
-            "timestamp": datetime.now().astimezone().isoformat(
-                timespec="seconds"
+            "timestamp": format_result_timestamp(
+                datetime.now().astimezone().isoformat(timespec="seconds")
             ),
             "model_id": context.get("model_id"),
             "model_name": context.get("model_name"),
@@ -141,9 +171,15 @@ class BuildResultStep(BaseStep):
                 "door_bottom": context.get("door_bottom", "")
             },
 
+            "inputs": deepcopy(inputs),
+
             "measurements": deepcopy(measurements),
 
             "test_judgments": deepcopy(test_judgments),
+
+            "measurement_save_fields": deepcopy(
+                measurement_save_fields
+            ),
 
             "result": {
                 "judgment": judgment
@@ -158,6 +194,10 @@ class BuildResultStep(BaseStep):
 
         self._add_custom_fields(
             context,
+            result_record
+        )
+
+        result_record["export_row"] = build_result_export_row(
             result_record
         )
 

@@ -58,7 +58,7 @@ class StorageManager:
             file_path = self._resolve_path(
                 self.configuration.get(
                     "path",
-                    "data/test_results.csv"
+                    "data/test_results_export.csv"
                 )
             )
 

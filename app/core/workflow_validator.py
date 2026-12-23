@@ -247,7 +247,11 @@ class WorkflowValidator:
         default_path = (
             "data/test_results_v2.db"
             if storage_type == "sqlite"
-            else f"data/test_results.{storage_type}"
+            else (
+                "data/test_results_export.csv"
+                if storage_type == "csv"
+                else f"data/test_results.{storage_type}"
+            )
         )
         path = storage.get("path", default_path)
         try:

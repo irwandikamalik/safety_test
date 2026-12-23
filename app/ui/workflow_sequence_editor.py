@@ -33,6 +33,16 @@ from app.core.instrument_profiles import (
 )
 from app.core.validators.schemas import matches_expected_type
 from app.core.workflow_validator import WorkflowValidator
+from app.utils.result_export import result_fields_for_step
+
+
+RESULT_FIELD_STEPS = {
+    "instrument_test",
+    "instrument_measurement",
+    "ac_volt_confirmation",
+    "pcr500m_power_supply",
+    "pcr500m_power_supply_off",
+}
 
 
 class WorkflowSequenceEditor(QWidget):
@@ -1234,6 +1244,11 @@ class WorkflowSequenceEditor(QWidget):
         builder = specialized_builders.get(step_type)
         if builder is not None:
             builder(parameters)
+            if step_type in RESULT_FIELD_STEPS:
+                self._build_result_field_selector(
+                    step_type,
+                    parameters,
+                )
             self.apply_parameters_button.setEnabled(True)
             return
 
@@ -1257,21 +1272,58 @@ class WorkflowSequenceEditor(QWidget):
                 value = parameters.get(key)
 
                 if not exists:
-                    value = self.default_parameter_value(
-                        expected_type
+                    if step_type == "input" and key == "save_in_result":
+                        value = True
+                    else:
+                        value = self.default_parameter_value(
+                            expected_type
+                        )
+
+                if step_type == "input" and key == "save_in_result":
+                    widget = self.create_parameter_widget(
+                        expected_type,
+                        value,
                     )
+                    widget.setToolTip(
+                        "Uncheck to keep this input out of saved results."
+                    )
+                    self.parameter_form.addRow(
+                        "Include input in saved result",
+                        widget,
+                    )
+                    self.parameter_widgets[key] = {
+                        "widget": widget,
+                        "type": expected_type,
+                        "optional": False,
+                        "include_checkbox": None,
+                    }
+                    continue
 
                 widget = self.create_parameter_widget(
                     expected_type,
                     value
                 )
 
+                field_label = key
+                if step_type == "save_to_csv" and key == "file":
+                    field_label = "CSV file path"
+                    widget.setPlaceholderText(
+                        "e.g. data/my_test_results.csv"
+                    )
+                    widget.setToolTip(
+                        "Enter a .csv path relative to the application folder."
+                    )
+
                 include_checkbox = None
 
                 if section == "optional":
 
                     include_checkbox = QCheckBox(
-                        "Include"
+                        (
+                            "Use custom CSV file"
+                            if step_type == "save_to_csv" and key == "file"
+                            else "Include"
+                        )
                     )
 
                     include_checkbox.setChecked(exists)
@@ -1292,14 +1344,14 @@ class WorkflowSequenceEditor(QWidget):
                     row_layout.addWidget(widget)
 
                     self.parameter_form.addRow(
-                        key,
+                        field_label,
                         row_widget
                     )
 
                 else:
 
                     self.parameter_form.addRow(
-                        key,
+                        field_label,
                         widget
                     )
 
@@ -1311,6 +1363,80 @@ class WorkflowSequenceEditor(QWidget):
                 }
 
         self.apply_parameters_button.setEnabled(True)
+
+    def _build_result_field_selector(self, step_type, parameters):
+        configured_fields = parameters.get("save_fields")
+        save_all = configured_fields is None
+        selected_fields = (
+            set(configured_fields)
+            if isinstance(configured_fields, list)
+            and all(isinstance(field, str) for field in configured_fields)
+            else set()
+        )
+        available_fields = result_fields_for_step(
+            step_type,
+            parameters,
+        )
+
+        group = QGroupBox("Fields to include in saved results")
+        layout = QVBoxLayout(group)
+        layout.addWidget(QLabel(
+            "Choose fields for this step, or keep all fields selected."
+        ))
+
+        save_all_checkbox = QCheckBox("Save all fields from this step")
+        save_all_checkbox.setChecked(save_all)
+        layout.addWidget(save_all_checkbox)
+
+        field_checkboxes = {}
+        for field in available_fields:
+            checkbox = QCheckBox(field)
+            checkbox.setChecked(save_all or field in selected_fields)
+            checkbox.setEnabled(not save_all)
+            layout.addWidget(checkbox)
+            field_checkboxes[field] = checkbox
+
+        custom_fields = sorted(selected_fields - set(available_fields))
+        custom_fields_edit = QLineEdit(", ".join(custom_fields))
+        custom_fields_edit.setPlaceholderText(
+            "Add field names, separated by commas"
+        )
+        custom_fields_edit.setEnabled(not save_all)
+        layout.addWidget(QLabel("Additional field names"))
+        layout.addWidget(custom_fields_edit)
+
+        def set_all_fields(enabled):
+            for checkbox in field_checkboxes.values():
+                checkbox.setEnabled(not enabled)
+                checkbox.setChecked(enabled)
+            custom_fields_edit.setEnabled(not enabled)
+
+        save_all_checkbox.toggled.connect(set_all_fields)
+        self.parameter_form.addRow(group)
+        self._specialized_widgets["result_field_selector"] = {
+            "save_all": save_all_checkbox,
+            "checkboxes": field_checkboxes,
+            "custom_fields": custom_fields_edit,
+        }
+
+    def _selected_result_fields(self):
+        selector = self._specialized_widgets["result_field_selector"]
+        if selector["save_all"].isChecked():
+            return None
+
+        selected_fields = [
+            field
+            for field, checkbox in selector["checkboxes"].items()
+            if checkbox.isChecked()
+        ]
+        custom_fields = selector["custom_fields"].text().split(",")
+        selected_fields.extend(
+            field.strip()
+            for field in custom_fields
+            if field.strip()
+        )
+
+        return list(dict.fromkeys(selected_fields))
 
     def default_parameter_value(self, expected_type):
 
@@ -1508,6 +1634,13 @@ class WorkflowSequenceEditor(QWidget):
                     )
 
                     updated_parameters[key] = value
+
+            if step_type in RESULT_FIELD_STEPS:
+                save_fields = self._selected_result_fields()
+                if save_fields is None:
+                    updated_parameters.pop("save_fields", None)
+                else:
+                    updated_parameters["save_fields"] = save_fields
 
             step["parameters"] = updated_parameters
 

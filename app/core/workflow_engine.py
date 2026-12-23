@@ -263,6 +263,35 @@ class WorkflowEngine(QObject):
 
         self.context.set("measurements", measurements)
 
+        configuration = self.current_configuration or {}
+        parameters = configuration.get("parameters", {})
+        save_fields = parameters.get("save_fields")
+        if save_fields is not None:
+            if (
+                not isinstance(save_fields, list)
+                or not all(
+                    isinstance(field, str) and field.strip()
+                    for field in save_fields
+                )
+            ):
+                raise ValueError(
+                    f"Saved fields for step '{step_id}' must be "
+                    "a list of non-empty strings."
+                )
+
+            selections = self.context.get(
+                "measurement_save_fields",
+                {},
+            )
+            if not isinstance(selections, dict):
+                raise ValueError(
+                    "Measurement save fields must be a dictionary."
+                )
+
+            selections = dict(selections)
+            selections[step_id] = list(save_fields)
+            self.context.set("measurement_save_fields", selections)
+
     def update_judgment(self, step_id, judgment):
 
         test_judgments = self.context.get(
@@ -1459,7 +1488,9 @@ class WorkflowEngine(QObject):
             )
             return
 
-        if not self.result_saved:
+        csv_result_saved = self.context.get("csv.status") == "SAVED"
+
+        if not self.result_saved and not csv_result_saved:
 
             self.fail(
                 "Workflow reached completion without a saved result record."

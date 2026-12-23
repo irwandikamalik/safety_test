@@ -16,6 +16,7 @@ from app.workflows.pcr500m_power_supply_step import (
 )
 from app.workflows.build_result_step import BuildResultStep
 from app.workflows.save_result_step import SaveResultStep
+from app.workflows.save_to_csv_step import SaveToCSVStep
 
 
 class StepRegistry:
@@ -37,6 +38,7 @@ class StepRegistry:
         self.register(PCR500MPowerSupplyOffStep)
         self.register(BuildResultStep)
         self.register(SaveResultStep)
+        self.register(SaveToCSVStep)
 
     # ==========================================
     # REGISTER
