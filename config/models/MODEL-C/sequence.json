@@ -1,6 +1,6 @@
 {
     "name": "BACKUP TEST",
-    "sequence_id": "test_sequence",
+    "sequence_id": "Sequence_C",
     "steps": [
         {
             "enabled": true,
@@ -15,20 +15,73 @@
         },
         {
             "enabled": true,
-            "id": "step_002",
+            "id": "lot",
+            "name": "Input Lot",
+            "parameters": {
+                "field": "lot_number",
+                "label": "LOT Number"
+            },
+            "type": "input"
+        },
+        {
+            "enabled": true,
+            "id": "IR",
             "name": "Kikusui TOS7301 - IR - Insulation Resistance",
             "parameters": {
                 "function": "ir",
                 "instrument": "kikusui_tos7301",
+                "save_fields": [
+                    "resistance_ohm",
+                    "judgment"
+                ],
                 "test_parameters": {
                     "limit_voltage_V": 1025.0,
                     "rise_time_s": 2.0,
+                    "simulation_resistance_ohm": 10.0,
                     "test_time_s": 2.0,
                     "test_voltage_V": 500.0,
                     "upper": 20.0
                 }
             },
             "type": "instrument_test"
+        },
+        {
+            "enabled": true,
+            "id": "ACW",
+            "name": "Kikusui TOS9302 - ACW - AC withstand / hipot",
+            "parameters": {
+                "function": "acw",
+                "instrument": "kikusui_tos9302",
+                "save_fields": [
+                    "measured_current_mA",
+                    "judgment"
+                ],
+                "test_parameters": {
+                    "fall_time_s": 2.0,
+                    "frequency_Hz": 50.0,
+                    "limit_voltage_V": 1400.0,
+                    "rise_time_s": 2.0,
+                    "simulation_current_mA": 10.0,
+                    "test_time_s": 2.0,
+                    "test_voltage_V": 1000.0,
+                    "upper": 20.0
+                }
+            },
+            "type": "instrument_test"
+        },
+        {
+            "enabled": true,
+            "id": "step_003",
+            "name": "Build Result",
+            "parameters": {},
+            "type": "build_result"
+        },
+        {
+            "enabled": true,
+            "id": "step_005",
+            "name": "Save To Csv",
+            "parameters": {},
+            "type": "save_to_csv"
         }
     ],
     "version": 1

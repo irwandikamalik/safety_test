@@ -1,5 +1,5 @@
 {
     "model_id": "MODEL-C",
-    "configuration_status": "APPROVED",
-    "hardware_approved": true
+    "configuration_status": "DRAFT",
+    "hardware_approved": false
 }
